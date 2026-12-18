@@ -42,7 +42,7 @@ Pressing a block's **Edit** button opens a professional document editor with a g
 - **DOCX** — clickable Contents entries linked to chapter Bookmarks, centred page-number footer (`PAGE` field), embedded page photos with captions.
 - **PDF** — Index with internal `GoTo` links to named chapter destinations (and a back-to-Index link per chapter), printed page numbers, embedded page photos. Damaged PNGs are validated and skipped rather than failing the export.
 - **EPUB 3** — navigation document plus a clickable in-book Index linking to chapter anchors, chapter photos embedded with captions and alt text. (Reflowable e-books have no fixed page numbers by format design; reading systems number locations themselves.)
-- **JSON** remains a complete backup archive of the project (not a reader-facing format).
+- **JSON** is a project/metadata archive, not a complete disaster-recovery backup: it does not include asset binaries or chapter version history. Back up the SQLite database and local asset backups separately.
 - The app does not claim that a live provider key or network connection has been verified until you run its test. Automated tests mock Pexels and Pixabay responses; this restricted sandbox cannot reach those provider hosts.
 
 ## Development
@@ -55,17 +55,22 @@ Pressing a block's **Edit** button opens a professional document editor with a g
 
 ```bash
 npm install
-npm run dev
+npm run dev         # explicit local demo mode; seeds/uses the demo identity
+npm run dev:private # no demo seed or anonymous demo-user fallback
 ```
 
-The server listens on port `3000` by default. Set `PORT` to use another port.
+The server listens on port `3000` by default. Set `PORT` to use another port. Production `npm start` also disables demo mode. Use a separate `DB_PATH` for private work rather than mixing real books with the demo library.
 
 ### Build and tests
 
 ```bash
 npm test
 npm run build
+npm run phase1:fixtures
+npm run phase1:measure   # includes a fresh build
 ```
+
+The [Phase 1 baseline](docs/phase-1/README.md) records its 119-test result, migration receipt, reference measurements, compatibility limits, and manual verification checklist. The [Phase 2 verification report](docs/phase-2/README.md) records the canonical-model/save work and its current automated evidence. Phase 2 is implemented on this working branch; its report explicitly separates automated checks from browser and external-tool verification that has not been performed.
 
 Tests cover the six category prompt profiles, the slot-rule registry for every field and frame, fit enforcement and crop geometry, the Edit-button page workflow, clean previews, clean exports (embedded photos, linked Indexes, page numbers, excluded production notes), legacy-page migration and preservation, nested chapter pages, the Introduction page and book-cover design persistence, encrypted AI and image-provider routes, mocked Pexels/Pixabay search and asset import metadata, all 48 visual templates, and all five page structures per template.
 
@@ -75,5 +80,7 @@ Tests cover the six category prompt profiles, the slot-rule registry for every f
 - `AI_CREDENTIAL_ENCRYPTION_KEY` — stable, high-entropy key for production AI and image-provider credential encryption. Configure and back it up securely before storing production API keys.
 - `AI_CREDENTIAL_KEY_FILE` — optional path for the local development encryption-key file.
 - `PORT` — HTTP port (default: `3000`).
+- `FOLIO_QUILL_DEMO_MODE` — set exactly to `true` only for an intentional local demo. Any other value disables demo fallback/seeding.
+- `ASSET_BACKUP_DIR` — optional asset-backup location (default: `./data/backups/`). Back up this directory and the SQLite database together; generated backups/artifacts are excluded from Git.
 
 Gemini keys are available from [Google AI Studio](https://aistudio.google.com/app/apikey). Review the provider’s current [model](https://ai.google.dev/gemini-api/docs/models) and [pricing](https://ai.google.dev/gemini-api/docs/pricing) details before use.

@@ -3,6 +3,9 @@ const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { STARTER_TEMPLATES } = require('./templatesData');
+const { isDemoModeEnabled } = require('./demoMode');
+const { countWordsFromHtml } = require('./textUtils');
+const { ensureAdditiveColumn } = require('./migrationReport');
 
 const dbPath = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'publisher.db');
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -76,18 +79,6 @@ function toRichHtml(value) {
   if (!text.trim()) return '';
   if (/<\/?[a-z][^>]*>/i.test(text)) return sanitizeRichHtmlServer(text);
   return `<p>${escapeHtml(text).replace(/\r\n?/g, '\n').replace(/\n/g, '<br />')}</p>`;
-}
-
-function countWordsFromHtml(html = '') {
-  const text = String(html)
-    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!text) return 0;
-  return text.split(' ').filter(Boolean).length;
 }
 
 function syncStructuredContentToHtml(sectionType, structuredData = {}, existingHtml = '') {
@@ -257,6 +248,7 @@ function initDatabase() {
       section_type TEXT NOT NULL DEFAULT 'chapter',
       layout_id TEXT NOT NULL DEFAULT 'longform-chapter',
       structured_data_json TEXT NOT NULL DEFAULT '{}',
+      canonical_data_json TEXT,
       order_index INTEGER NOT NULL DEFAULT 0,
       content_html TEXT NOT NULL DEFAULT '',
       synopsis TEXT DEFAULT '',
@@ -281,6 +273,7 @@ function initDatabase() {
       version_number INTEGER NOT NULL DEFAULT 1,
       label TEXT DEFAULT 'Autosave snapshot',
       created_at TEXT NOT NULL,
+      design_json TEXT NOT NULL DEFAULT '{}',
       FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE,
       FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
     );
@@ -382,6 +375,24 @@ function initDatabase() {
     db.exec(`ALTER TABLE chapters ADD COLUMN structured_data_json TEXT NOT NULL DEFAULT '{}';`);
   }
 
+  ensureAdditiveColumn(db, {
+    id: 'phase2-canonical-chapter-blocks-v1',
+    description: 'Add optional versioned canonical blocks while retaining legacy chapter fields for compatibility.',
+    table: 'chapters',
+    column: 'canonical_data_json',
+    definition: 'TEXT',
+    excludeColumns: { chapters: ['canonical_data_json'] }
+  });
+
+  ensureAdditiveColumn(db, {
+    id: 'phase1-complete-chapter-design-v1',
+    description: 'Add complete, hash-checked chapter design snapshots while preserving legacy HTML-only history.',
+    table: 'chapter_versions',
+    column: 'design_json',
+    definition: "TEXT NOT NULL DEFAULT '{}'",
+    excludeColumns: { chapter_versions: ['design_json'] }
+  });
+
   const assetCols = db.prepare('PRAGMA table_info(assets)').all().map((column) => column.name);
   if (!assetCols.includes('license_url')) {
     db.exec(`ALTER TABLE assets ADD COLUMN license_url TEXT NOT NULL DEFAULT '';`);
@@ -403,7 +414,7 @@ function initDatabase() {
       AND (model LIKE 'gemini-2.5-%' OR model = 'gemini-3.7-flash')
   `).run(new Date().toISOString());
 
-  if (process.env.GEMINI_API_KEY) {
+  if (isDemoModeEnabled() && process.env.GEMINI_API_KEY) {
     try {
       const { encryptCredential, decryptCredential } = require('./aiCredentialCrypto');
       const claraRow = db.prepare('SELECT encrypted_api_key FROM ai_provider_settings WHERE user_id = ? AND provider = ?').get('user-demo-clara', 'gemini');
@@ -431,7 +442,9 @@ function initDatabase() {
     } catch {}
   }
 
-  seedDemoAccountIfNeeded();
+  if (isDemoModeEnabled()) {
+    seedDemoAccountIfNeeded();
+  }
 }
 
 function seedDemoAccountIfNeeded() {

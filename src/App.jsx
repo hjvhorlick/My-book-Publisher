@@ -35,6 +35,7 @@ export default function App() {
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
   const [toast, setToast] = useState(null);
   const writingPageFlushRef = useRef(null);
+  const reportedMigrationsRef = useRef(new Set());
 
   const registerWritingPageFlush = useCallback((flushPage) => {
     writingPageFlushRef.current = flushPage;
@@ -105,7 +106,8 @@ export default function App() {
     }
   }, []);
 
-  // Automatically enter the studio on startup without blocking behind a login screen
+  // Restore a valid session; absent/expired credentials show the login screen
+  // unless the server has explicitly enabled its local demo mode.
   useEffect(() => {
     apiRequest('/api/auth/me')
       .then(async (data) => {
@@ -145,6 +147,30 @@ export default function App() {
       });
     return () => { active = false; };
   }, [user?.id]);
+
+  useEffect(() => {
+    if (!user?.id) return undefined;
+    let active = true;
+    apiRequest('/api/auth/migration-status')
+      .then((result) => {
+        if (!active) return;
+        for (const migration of result.migrations || []) {
+          if (migration.status !== 'applied' || reportedMigrationsRef.current.has(migration.id)) continue;
+          reportedMigrationsRef.current.add(migration.id);
+          const preserved = migration.contentPreserved === true;
+          notify(
+            preserved
+              ? 'Schema updated safely: before/after content checks matched. Legacy snapshots remain available.'
+              : 'Schema updated, but the content-preservation check needs attention. Please review the local migration report before continuing.',
+            preserved ? 'success' : 'error'
+          );
+        }
+      })
+      .catch(() => {
+        // Migration receipts never block authentication or access to existing books.
+      });
+    return () => { active = false; };
+  }, [user?.id, notify]);
 
   const handleAuthenticated = async (loggedInUser) => {
     setUser(loggedInUser);
@@ -244,23 +270,53 @@ export default function App() {
     }
   };
 
-  // Step 4: Save chapter script or Index title
+  // Step 4: Save chapter script or Index title with optimistic-revision checks.
   const handleSaveChapter = async (chapterId, updates) => {
-    if (!activeProject?.id || !chapterId) return;
-    const res = await apiRequest(
-      `/api/projects/${activeProject.id}/chapters/${chapterId}`,
-      {
-        method: 'PUT',
-        body: updates
-      }
-    );
-    if (res.chapter) {
-      setChapters((prev) =>
-        prev.map((c) => (c.id === chapterId ? res.chapter : c))
+    if (!activeProject?.id || !chapterId) return null;
+    const loadedChapter = chapters.find((chapter) => chapter.id === chapterId);
+    const body = {
+      ...updates,
+      expectedVersion: updates.expectedVersion !== undefined
+        ? updates.expectedVersion
+        : loadedChapter?.version
+    };
+
+    try {
+      const res = await apiRequest(
+        `/api/projects/${activeProject.id}/chapters/${chapterId}`,
+        { method: 'PUT', body }
       );
-      return res.chapter;
+      if (res.chapter) {
+        setChapters((prev) =>
+          prev.map((c) => {
+            if (c.id !== chapterId) return c;
+            // A transport response may arrive late even when the UI queue is
+            // correct. Never let it replace a newer revision already in state.
+            return Number(res.chapter.version || 0) < Number(c.version || 0) ? c : res.chapter;
+          })
+        );
+        return res.chapter;
+      }
+      return null;
+    } catch (error) {
+      if (error.status === 409 && error.code === 'REVISION_CONFLICT') {
+        const latest = error.data?.chapter;
+        if (latest) {
+          setChapters((prev) => prev.map((chapter) => {
+            if (chapter.id !== chapterId) return chapter;
+            return Number(latest.version || 0) < Number(chapter.version || 0) ? chapter : latest;
+          }));
+        }
+        notify(
+          `Save conflict: revision ${error.data?.currentVersion || 'newer'} is already saved. ` +
+          'The rejected save changed nothing and your editor draft is preserved. Review the latest work, then explicitly save again or reload to discard your draft.',
+          'error'
+        );
+      } else {
+        notify(error.message || 'Could not save this chapter. Your editor draft has not been discarded.', 'error');
+      }
+      throw error;
     }
-    return null;
   };
 
   const handleUpdateProject = async (updates) => {

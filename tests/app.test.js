@@ -339,6 +339,14 @@ describe('Folio & Quill Book Publishing Studio — End-to-End Acceptance Suite',
       });
     expect(commitRes.status).toBe(201);
     expect(commitRes.body.chapters.length).toBe(2);
+    const importedHistory = await request(app)
+      .get(`/api/projects/${commitRes.body.project.id}/chapters/${commitRes.body.chapters[0].id}/versions`)
+      .set('Authorization', `Bearer ${authorAToken}`);
+    expect(importedHistory.status).toBe(200);
+    expect(importedHistory.body.versions[0]).toEqual(expect.objectContaining({
+      label: 'Imported page baseline',
+      hasCompleteDesign: true
+    }));
   });
 
   it('11. Associates notes and image assets with the right project and converts notes to chapters safely', async () => {
@@ -363,6 +371,13 @@ describe('Folio & Quill Book Publishing Studio — End-to-End Acceptance Suite',
       .send({});
     expect(convertRes.status).toBe(201);
     expect(convertRes.body.chapter.title).toBe('Julian Mercer');
+    const noteChapterHistory = await request(app)
+      .get(`/api/projects/${templateBookId}/chapters/${convertRes.body.chapter.id}/versions`)
+      .set('Authorization', `Bearer ${authorAToken}`);
+    expect(noteChapterHistory.body.versions[0]).toEqual(expect.objectContaining({
+      label: 'Page created from note',
+      hasCompleteDesign: true
+    }));
 
     // Verify original note still exists
     const notesList = await request(app)

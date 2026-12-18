@@ -3,6 +3,8 @@ const crypto = require('node:crypto');
 const { db, countWordsFromHtml } = require('../db');
 const { requireAuth, verifyProjectOwnership } = require('../auth');
 const { formatChapterRow } = require('./projectRoutes');
+const { collectChapterContent } = require('../documentTraversal');
+const { insertChapterVersion, createInitialChapterVersion, withTransaction } = require('../versioning');
 
 const router = express.Router({ mergeParams: true });
 
@@ -142,7 +144,7 @@ router.post('/:noteId/convert-to-chapter', requireAuth, (req, res) => {
     return res.status(404).json({ error: 'Note not found.' });
   }
 
-  const { targetChapterId = null } = req.body || {};
+  const { targetChapterId = null, expectedVersion } = req.body || {};
   const paragraphs = String(note.content || '')
     .split(/\n+/)
     .filter(Boolean)
@@ -156,18 +158,58 @@ router.post('/:noteId/convert-to-chapter', requireAuth, (req, res) => {
     if (!ch) {
       return res.status(404).json({ error: 'Target chapter not found.' });
     }
+    if (expectedVersion !== undefined && Number(expectedVersion) !== Number(ch.version || 1)) {
+      return res.status(409).json({
+        error: 'The target chapter changed after the note was loaded. Reload it before appending.',
+        code: 'REVISION_CONFLICT',
+        currentVersion: Number(ch.version || 1),
+        chapter: formatChapterRow(ch)
+      });
+    }
     const combinedHtml = `${ch.content_html || ''}\n${sectionHtml}`;
-    const wc = countWordsFromHtml(combinedHtml);
-    db.prepare('UPDATE chapters SET content_html = ?, word_count = ?, version = version + 1, updated_at = ? WHERE id = ?')
-      .run(combinedHtml, wc, now, ch.id);
-    db.prepare('UPDATE notes SET linked_chapter_id = ?, updated_at = ? WHERE id = ?').run(ch.id, now, note.id);
+    const nextVersion = Number(ch.version || 1) + 1;
+    const nextRow = { ...ch, content_html: combinedHtml, version: nextVersion, updated_at: now };
+    const wc = collectChapterContent(nextRow).wordCount;
 
-    const updatedCh = db.prepare('SELECT * FROM chapters WHERE id = ?').get(ch.id);
-    return res.json({
-      chapter: formatChapterRow(updatedCh),
-      note: formatNoteRow(db.prepare('SELECT * FROM notes WHERE id = ?').get(note.id)),
-      mode: 'appended_to_chapter'
-    });
+    try {
+      const updatedCh = withTransaction(() => {
+        const result = db.prepare(`
+          UPDATE chapters
+          SET content_html = ?, word_count = ?, version = ?, updated_at = ?
+          WHERE id = ? AND project_id = ? AND version = ?
+        `).run(combinedHtml, wc, nextVersion, now, ch.id, req.params.projectId, ch.version);
+        if (Number(result.changes || 0) !== 1) {
+          const conflict = new Error('Chapter revision changed during note conversion.');
+          conflict.code = 'REVISION_CONFLICT';
+          throw conflict;
+        }
+        const persisted = db.prepare('SELECT * FROM chapters WHERE id = ?').get(ch.id);
+        insertChapterVersion({
+          chapterRow: persisted,
+          versionNumber: nextVersion,
+          label: `Appended note: ${note.title}`,
+          createdAt: now
+        });
+        db.prepare('UPDATE notes SET linked_chapter_id = ?, updated_at = ? WHERE id = ?').run(ch.id, now, note.id);
+        return persisted;
+      });
+      return res.json({
+        chapter: formatChapterRow(updatedCh),
+        note: formatNoteRow(db.prepare('SELECT * FROM notes WHERE id = ?').get(note.id)),
+        mode: 'appended_to_chapter'
+      });
+    } catch (error) {
+      if (error.code === 'REVISION_CONFLICT') {
+        const latest = db.prepare('SELECT * FROM chapters WHERE id = ?').get(ch.id);
+        return res.status(409).json({
+          error: 'The target chapter changed during note conversion. No note text was appended.',
+          code: 'REVISION_CONFLICT',
+          currentVersion: Number(latest?.version || ch.version || 1),
+          chapter: latest ? formatChapterRow(latest) : undefined
+        });
+      }
+      return res.status(500).json({ error: 'Failed to append the note to this chapter.', details: error.message });
+    }
   }
 
   // Create a brand new chapter from the note while preserving the original note
@@ -205,6 +247,7 @@ router.post('/:noteId/convert-to-chapter', requireAuth, (req, res) => {
     now
   );
 
+  createInitialChapterVersion(newChId, { label: 'Page created from note', createdAt: now });
   db.prepare('UPDATE notes SET linked_chapter_id = ?, updated_at = ? WHERE id = ?').run(newChId, now, note.id);
 
   const createdCh = db.prepare('SELECT * FROM chapters WHERE id = ?').get(newChId);

@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "kind": "folio-quill.phase1-fixture-migration-report",
+  "status": "passed",
+  "categories": [
+    {
+      "chapterId": "ch-fixture-photo",
+      "sectionType": "photo_spread"
+    },
+    {
+      "chapterId": "ch-fixture-cookbook",
+      "sectionType": "recipe"
+    },
+    {
+      "chapterId": "ch-fixture-magazine",
+      "sectionType": "magazine_article"
+    },
+    {
+      "chapterId": "ch-fixture-storybook",
+      "sectionType": "storybook_spread"
+    },
+    {
+      "chapterId": "ch-fixture-informational",
+      "sectionType": "informational_unit"
+    },
+    {
+      "chapterId": "ch-fixture-book",
+      "sectionType": "chapter"
+    }
+  ],
+  "checks": {
+    "additiveMigrationApplied": true,
+    "beforeAfterHashesMatch": true,
+    "logicalContentPreserved": true,
+    "identitiesPreserved": true,
+    "layoutsPreserved": true,
+    "imagesPreserved": true,
+    "notesPreserved": true,
+    "unknownFieldsPreserved": true
+  },
+  "migration": {
+    "schemaVersion": 1,
+    "kind": "folio-quill.additive-migration-receipt",
+    "id": "phase1-fixture-complete-design-v1",
+    "description": "Fixture verification of additive complete-design storage.",
+    "table": "chapter_versions",
+    "column": "design_json",
+    "status": "applied",
+    "createdAt": "2026-12-18T23:51:13.960Z",
+    "before": {
+      "tables": {
+        "projects": {
+          "count": 1,
+          "contentHash": "267ae46af32fffb9ce9a8cb8ec8fb197b15e6ef3f2df167b57a4a97fe85b170c"
+        },
+        "chapters": {
+          "count": 6,
+          "contentHash": "cabe48c847dada0df0c1f9f3ac2c787ef5057f21813c7f8e07d3f690f1b6646e"
+        },
+        "chapter_versions": {
+          "count": 6,
+          "contentHash": "e697639c8cfabf6d65f6b1e3fa2360c0520230984adb447fe22b24e24d4c9528"
+        },
+        "assets": {
+          "count": 6,
+          "contentHash": "9ef0f1a3de421b5eed8390412b4eac14f24db46b253af203fb7a752b416ffd5a"
+        },
+        "notes": {
+          "count": 1,
+          "contentHash": "a4c67d52da5afcedfccd2dd9b68c89b37600cba9008672bd5649a32bf81a906c"
+        },
+        "custom_templates": {
+          "count": 1,
+          "contentHash": "ba90e6e1a011e9c053af5cef2bac358f7c643354933292e049353e6b0a095409"
+        },
+        "formatting_settings": {
+          "count": 1,
+          "contentHash": "451dad48ef73d567217ba78144c263d0a9d7555ebadd71a8645a1d67c297aa56"
+        },
+        "publishing_metadata": {
+          "count": 1,
+          "contentHash": "5eca0bdecbb47341c070c2276db75153e24ce53c671b765b01541339d7893418"
+        }
+      },
+      "contentHash": "54658dbe5a6e63401f53b09de476b01f74c2a854c5602374ef09b7e13e061608"
+    },
+    "after": {
+      "tables": {
+        "projects": {
+          "count": 1,
+          "contentHash": "267ae46af32fffb9ce9a8cb8ec8fb197b15e6ef3f2df167b57a4a97fe85b170c"
+        },
+        "chapters": {
+          "count": 6,
+          "contentHash": "cabe48c847dada0df0c1f9f3ac2c787ef5057f21813c7f8e07d3f690f1b6646e"
+        },
+        "chapter_versions": {
+          "count": 6,
+          "contentHash": "e697639c8cfabf6d65f6b1e3fa2360c0520230984adb447fe22b24e24d4c9528"
+        },
+        "assets": {
+          "count": 6,
+          "contentHash": "9ef0f1a3de421b5eed8390412b4eac14f24db46b253af203fb7a752b416ffd5a"
+        },
+        "notes": {
+          "count": 1,
+          "contentHash": "a4c67d52da5afcedfccd2dd9b68c89b37600cba9008672bd5649a32bf81a906c"
+        },
+        "custom_templates": {
+          "count": 1,
+          "contentHash": "ba90e6e1a011e9c053af5cef2bac358f7c643354933292e049353e6b0a095409"
+        },
+        "formatting_settings": {
+          "count": 1,
+          "contentHash": "451dad48ef73d567217ba78144c263d0a9d7555ebadd71a8645a1d67c297aa56"
+        },
+        "publishing_metadata": {
+          "count": 1,
+          "contentHash": "5eca0bdecbb47341c070c2276db75153e24ce53c671b765b01541339d7893418"
+        }
+      },
+      "contentHash": "54658dbe5a6e63401f53b09de476b01f74c2a854c5602374ef09b7e13e061608"
+    },
+    "contentPreserved": true,
+    "message": "The additive column was applied and logical content counts/hashes matched."
+  }
+}

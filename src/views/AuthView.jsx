@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BookOpen, Feather, Sparkles, Lock, Mail, User, ArrowRight, KeyRound, CheckCircle2 } from 'lucide-react';
 import { apiRequest, setStoredToken } from '../api/client';
 
@@ -13,6 +13,19 @@ export default function AuthView({ onAuthenticated }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [demoModeEnabled, setDemoModeEnabled] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest('/api/auth/config')
+      .then((config) => {
+        if (active) setDemoModeEnabled(Boolean(config.demoModeEnabled));
+      })
+      .catch(() => {
+        if (active) setDemoModeEnabled(false);
+      });
+    return () => { active = false; };
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -73,14 +86,8 @@ export default function AuthView({ onAuthenticated }) {
       });
       setStoredToken(data.token);
       await onAuthenticated(data.user);
-    } catch {
-      // Fallback to direct studio session
-      try {
-        const meData = await apiRequest('/api/auth/me');
-        await onAuthenticated(meData.user);
-      } catch (err) {
-        setError(err.message || 'Demo login failed.');
-      }
+    } catch (err) {
+      setError(err.message || 'Demo login failed.');
     } finally {
       setLoading(false);
     }
@@ -143,7 +150,8 @@ export default function AuthView({ onAuthenticated }) {
       {/* Right Authentication Form */}
       <div className="lg:w-5/12 flex items-center justify-center p-6 sm:p-12">
         <div className="w-full max-w-md space-y-6">
-          {/* Quick Demo Access Banner */}
+          {/* Quick Demo Access Banner — visible only in explicit demo mode */}
+          {demoModeEnabled && (
           <div className="p-4 rounded-2xl bg-amber-900/10 dark:bg-amber-500/10 border border-amber-800/25 dark:border-amber-500/30 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
@@ -165,6 +173,7 @@ export default function AuthView({ onAuthenticated }) {
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
+          )}
 
           <div className="relative flex py-1 items-center">
             <div className="flex-grow border-t border-stone-200 dark:border-stone-800" />

@@ -83,6 +83,7 @@ export default function ExactTemplatePageRenderer({
   onSaveChapter,
   onRegisterSave,
   onRegisterPreview,
+  onDraftChange,
   onAssetsChanged,
   onBackToIndex,
   onOpenAiSettings
@@ -579,6 +580,7 @@ export default function ExactTemplatePageRenderer({
         onSaveChapter={onSaveChapter}
         onRegisterSave={registerPageDraftSave}
         onRegisterPreview={registerPageDraftPreview}
+        onDraftChange={onDraftChange}
         onBackToIndex={onBackToIndex}
         getCuratedPhotoSlots={getCuratedPhotoSlots}
         renderPhotoSlot={renderPhotoSlot}

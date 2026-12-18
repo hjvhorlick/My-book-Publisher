@@ -233,7 +233,8 @@ describe('Pexels and Pixabay image-provider integration', () => {
 
   it('rejects imports outside trusted image CDNs and enforces project ownership', async () => {
     const anonymous = await request(app).get(`/api/projects/${projectId}/assets/search?q=forest`);
-    expect(anonymous.status).toBe(403);
+    // Phase 1 removed the implicit demo-user fallback: anonymous requests are unauthenticated.
+    expect(anonymous.status).toBe(401);
 
     const maliciousImport = await request(app)
       .post(`/api/projects/${projectId}/assets/import-stock`)
