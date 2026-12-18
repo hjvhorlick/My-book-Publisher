@@ -1,5 +1,6 @@
 const crypto = require('node:crypto');
 const { db } = require('./db');
+const { isDemoModeEnabled } = require('./demoMode');
 
 function createSession(userId) {
   const token = crypto.randomBytes(32).toString('hex');
@@ -34,11 +35,8 @@ function sanitizeUser(userRow) {
 }
 
 function getDefaultStudioUser() {
-  let userRow = db.prepare('SELECT * FROM users WHERE id = ?').get('user-demo-clara');
-  if (!userRow) {
-    userRow = db.prepare('SELECT * FROM users ORDER BY created_at ASC LIMIT 1').get();
-  }
-  return userRow;
+  // Never substitute an arbitrary private account for the demo identity.
+  return db.prepare('SELECT * FROM users WHERE id = ?').get('user-demo-clara');
 }
 
 function requireAuth(req, res, next) {
@@ -65,13 +63,15 @@ function requireAuth(req, res, next) {
     }
   }
 
-  // Seamless Studio Fallback: if no token or expired token (e.g., third-party iframe blocking localStorage),
-  // automatically use the default studio author account so login walls never block testing.
-  const defaultUser = getDefaultStudioUser();
-  if (defaultUser) {
-    req.user = sanitizeUser(defaultUser);
-    req.sessionToken = token || 'studio-direct-session';
-    return next();
+  // Demo identity fallback is opt-in only. Production and private development
+  // requests must authenticate with a valid, unexpired session.
+  if (isDemoModeEnabled()) {
+    const defaultUser = getDefaultStudioUser();
+    if (defaultUser) {
+      req.user = sanitizeUser(defaultUser);
+      req.sessionToken = token || 'studio-direct-session';
+      return next();
+    }
   }
 
   return res.status(401).json({ error: 'Authentication required.' });

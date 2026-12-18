@@ -22,10 +22,17 @@ import {
   buildChapterPagePatch,
   buildChapterPagePreview,
   buildChapterPagesPatch,
+  buildCanonicalChapterSavePayload,
   deleteChapterPage,
   getChapterPageForEditor,
   getChapterPages
 } from '../utils/chapterPages';
+import { ChapterSaveCoordinator } from '../utils/saveCoordinator';
+import {
+  clearLocalDraftBackup,
+  getLocalDraftBackup,
+  saveLocalDraftBackup
+} from '../api/client';
 
 const CLASSICAL_SERIF =
   '"Playfair Display", "Cinzel", "Cormorant Garamond", "Newsreader", "Lora", Georgia, "Times New Roman", serif';
@@ -71,11 +78,16 @@ export default function WritingStudioView({
   onUpdateProject,
   notify = () => {}
 }) {
-  const [saving, setSaving] = useState(false);
+  const [manualSaving, setManualSaving] = useState(false);
+  const [saveStates, setSaveStates] = useState({});
+  const [recoveryDraft, setRecoveryDraft] = useState(null);
   const [pagePreview, setPagePreview] = useState(null);
   const activePageSaveRef = useRef(null);
   const activePagePreviewRef = useRef(null);
-  const pendingPageSavesRef = useRef(new Map());
+  const coordinatorRef = useRef(null);
+  const onSaveChapterRef = useRef(onSaveChapter);
+  const activeChapterRef = useRef(activeChapter);
+  const categoryIdRef = useRef('book');
 
   // Three studio sections: chapter pages, the full Introduction page, and the cover designer.
   const [studioSection, setStudioSection] = useState('pages'); // 'pages' | 'intro' | 'cover'
@@ -94,47 +106,84 @@ export default function WritingStudioView({
     categoryTemplates[0];
   const chapters = chaptersProp || project?.chapters || [];
   const chaptersRef = useRef(chapters);
+  const previousChaptersPropRef = useRef(chapters);
+  if (previousChaptersPropRef.current !== chapters) {
+    previousChaptersPropRef.current = chapters;
+    chaptersRef.current = chapters;
+  }
+  onSaveChapterRef.current = onSaveChapter;
+  activeChapterRef.current = activeChapter;
+  categoryIdRef.current = activeCategory.id;
   const activeIdx = chapters.findIndex((chapter) => chapter.id === activeChapter?.id);
   const activePages = getChapterPages(activeChapter);
   const safePageIndex = Math.max(0, Math.min(Number(activePageIndex) || 0, Math.max(0, activePages.length - 1)));
   const activePageChapter = getChapterPageForEditor(activeChapter, safePageIndex);
+  const activeSaveState = saveStates[activeChapter?.id];
+  const saving = manualSaving || Boolean(activeSaveState?.pending);
 
-  useEffect(() => {
-    chaptersRef.current = chapters;
-  }, [chapters]);
+  if (!coordinatorRef.current) {
+    coordinatorRef.current = new ChapterSaveCoordinator({
+      getChapter: (chapterId) => chaptersRef.current.find((chapter) => chapter.id === chapterId)
+        || (activeChapterRef.current?.id === chapterId ? activeChapterRef.current : null),
+      saveChapter: (chapterId, patch) => onSaveChapterRef.current
+        ? onSaveChapterRef.current(chapterId, patch)
+        : Promise.resolve(null),
+      onChapterSaved: (savedChapter) => {
+        chaptersRef.current = chaptersRef.current.map((chapter) => (
+          chapter.id === savedChapter.id ? savedChapter : chapter
+        ));
+      },
+      onStateChange: (state) => {
+        setSaveStates((previous) => ({ ...previous, [state.chapterId]: state }));
+      },
+      saveDraft: (chapterId, payload) => saveLocalDraftBackup(chapterId, payload),
+      clearDraft: (chapterId, context) => {
+        const current = getLocalDraftBackup(chapterId);
+        if (current && context) {
+          if (Number(current.revision || 0) > Number(context.revision || 0)) return false;
+          if (Number(current.draftVersion || 0) > Number(context.draftVersion || 0)) return false;
+          if (current.patch && context.patch && typeof current.patch !== 'function'
+            && JSON.stringify(current.patch) !== JSON.stringify(context.patch)) return false;
+        }
+        clearLocalDraftBackup(chapterId);
+        return true;
+      },
+      preparePatch: (sourceChapter, patch) => ({
+        ...buildCanonicalChapterSavePayload(sourceChapter, patch, { categoryId: categoryIdRef.current }),
+        expectedVersion: patch.expectedVersion ?? sourceChapter.version
+      })
+    });
+  }
+
+  const enqueueChapterSave = useCallback((chapterId, {
+    pageIndex = 0,
+    updates = {},
+    patch = null,
+    draft = null
+  } = {}) => coordinatorRef.current.enqueue(chapterId, {
+    pageIndex,
+    updates,
+    patch: patch || ((sourceChapter) => buildChapterPagePatch(sourceChapter, pageIndex, updates)),
+    draft: draft || updates
+  }), []);
 
   const trackedSaveCurrentPage = useCallback(
-    (chapterId, updates) => {
-      const pageIndexToSave = safePageIndex;
-      const saveKey = `${chapterId}:${pageIndexToSave}`;
-      const previous = pendingPageSavesRef.current.get(saveKey) || Promise.resolve();
-      const pending = previous
-        .catch(() => {})
-        .then(async () => {
-          const sourceChapter =
-            chaptersRef.current.find((chapter) => chapter.id === chapterId) ||
-            (activeChapter?.id === chapterId ? activeChapter : null);
-          if (!sourceChapter) return null;
-          const chapterPatch = buildChapterPagePatch(sourceChapter, pageIndexToSave, updates);
-          const savedChapter = await onSaveChapter?.(chapterId, chapterPatch);
-          if (savedChapter) {
-            chaptersRef.current = chaptersRef.current.map((chapter) =>
-              chapter.id === chapterId ? savedChapter : chapter
-            );
-          }
-          return savedChapter;
-        });
-      pendingPageSavesRef.current.set(saveKey, pending);
-      const clearPending = () => {
-        if (pendingPageSavesRef.current.get(saveKey) === pending) {
-          pendingPageSavesRef.current.delete(saveKey);
-        }
-      };
-      pending.then(clearPending, clearPending);
-      return pending;
-    },
-    [activeChapter, onSaveChapter, safePageIndex]
+    (chapterId, updates) => enqueueChapterSave(chapterId, {
+      pageIndex: safePageIndex,
+      updates,
+      draft: updates
+    }),
+    [enqueueChapterSave, safePageIndex]
   );
+
+  const markActivePageDirty = useCallback((chapterId, pageIndex, patch) => {
+    coordinatorRef.current.markDirty(chapterId, {
+      pageIndex,
+      updates: patch,
+      patch: null,
+      draft: { kind: 'page-draft', pageIndex, updates: patch }
+    });
+  }, []);
 
   const registerActivePageSave = useCallback((savePage) => {
     activePageSaveRef.current = savePage;
@@ -149,24 +198,34 @@ export default function WritingStudioView({
     pageIndex = safePageIndex
   ) => {
     if (!chapterId) return;
+    let failure = null;
     if (chapterId === activeChapter?.id && pageIndex === safePageIndex && activePageSaveRef.current) {
-      await activePageSaveRef.current();
+      try {
+        await activePageSaveRef.current();
+      } catch (error) {
+        failure = error;
+      }
     }
-    const pending = pendingPageSavesRef.current.get(`${chapterId}:${pageIndex}`);
-    if (pending) await pending;
+    try {
+      // Flush the whole chapter, not just the visible page: structural and
+      // background-page operations share this same queue.
+      await coordinatorRef.current.flush(chapterId);
+    } catch (error) {
+      if (!failure) failure = error;
+    }
+    if (failure) throw failure;
   }, [activeChapter?.id, safePageIndex]);
 
   // Flush whichever studio section is active before navigation leaves the view.
   const flushActiveSection = useCallback(async () => {
     if (studioSectionRef.current === 'intro') {
       await introFlushRef.current?.();
-      return;
-    }
-    if (studioSectionRef.current === 'cover') {
+    } else if (studioSectionRef.current === 'cover') {
       await coverFlushRef.current?.();
-      return;
+    } else {
+      await flushActivePage(activeChapter?.id, safePageIndex);
     }
-    await flushActivePage(activeChapter?.id, safePageIndex);
+    await coordinatorRef.current.flushAll();
   }, [flushActivePage, activeChapter?.id, safePageIndex]);
 
   useEffect(() => {
@@ -189,14 +248,14 @@ export default function WritingStudioView({
 
   const handleManualSave = async () => {
     if (!activeChapter?.id) return;
-    setSaving(true);
+    setManualSaving(true);
     try {
       await flushActivePage(activeChapter.id, safePageIndex);
       notify('Page saved!');
     } catch (error) {
       notify(error.message || 'Could not save this page. Please try again.', 'error');
     } finally {
-      setSaving(false);
+      setManualSaving(false);
     }
   };
 
@@ -239,21 +298,19 @@ export default function WritingStudioView({
 
   const handleCreateNextPage = async () => {
     if (!activeChapter?.id) return;
+    let createdPageIndex = safePageIndex + 1;
     try {
       await flushActivePage(activeChapter.id, safePageIndex);
-      const currentChapter =
-        chaptersRef.current.find((chapter) => chapter.id === activeChapter.id) || activeChapter;
-      const nextPages = appendChapterPage(currentChapter, safePageIndex);
-      const savedChapter = await onSaveChapter?.(
-        activeChapter.id,
-        buildChapterPagesPatch(currentChapter, nextPages)
-      );
-      if (savedChapter) {
-        chaptersRef.current = chaptersRef.current.map((chapter) =>
-          chapter.id === activeChapter.id ? savedChapter : chapter
-        );
-      }
-      onActivePageIndexChange?.(nextPages.length - 1);
+      await enqueueChapterSave(activeChapter.id, {
+        pageIndex: safePageIndex,
+        draft: { kind: 'append-page', sourcePageIndex: safePageIndex },
+        patch: (currentChapter) => {
+          const nextPages = appendChapterPage(currentChapter, safePageIndex);
+          createdPageIndex = nextPages.length - 1;
+          return buildChapterPagesPatch(currentChapter, nextPages);
+        }
+      });
+      onActivePageIndexChange?.(createdPageIndex);
     } catch (error) {
       notify(error.message || 'Could not create a new page. Please try again.', 'error');
     }
@@ -261,29 +318,76 @@ export default function WritingStudioView({
 
   const handleDeleteCurrentPage = async () => {
     if (!activeChapter?.id) return;
+    let deleted = false;
+    let nextActiveIndex = safePageIndex;
     try {
       await flushActivePage(activeChapter.id, safePageIndex);
-      const currentChapter =
-        chaptersRef.current.find((chapter) => chapter.id === activeChapter.id) || activeChapter;
-      const result = deleteChapterPage(currentChapter, safePageIndex);
-      if (!result.deleted) {
-        notify('Every chapter keeps at least one page, so the first page and Index entry were preserved.', 'error');
-        return;
+      await enqueueChapterSave(activeChapter.id, {
+        pageIndex: safePageIndex,
+        draft: { kind: 'delete-page', pageIndex: safePageIndex },
+        patch: (currentChapter) => {
+          const result = deleteChapterPage(currentChapter, safePageIndex);
+          if (!result.deleted) throw new Error('Every chapter keeps at least one page, so the first page and Index entry were preserved.');
+          deleted = true;
+          nextActiveIndex = result.activePageIndex;
+          return buildChapterPagesPatch(currentChapter, result.pages);
+        }
+      });
+      if (deleted) {
+        onActivePageIndexChange?.(nextActiveIndex);
+        notify('Page deleted. The chapter and its Index entry remain.');
       }
-      const savedChapter = await onSaveChapter?.(
-        activeChapter.id,
-        buildChapterPagesPatch(currentChapter, result.pages)
-      );
-      if (savedChapter) {
-        chaptersRef.current = chaptersRef.current.map((chapter) =>
-          chapter.id === activeChapter.id ? savedChapter : chapter
-        );
-      }
-      onActivePageIndexChange?.(result.activePageIndex);
-      notify('Page deleted. The chapter and its Index entry remain.');
     } catch (error) {
       notify(error.message || 'Could not delete this page. Please try again.', 'error');
     }
+  };
+
+  useEffect(() => {
+    const chapterId = activeChapter?.id;
+    if (!chapterId) {
+      setRecoveryDraft(null);
+      return;
+    }
+    const backup = getLocalDraftBackup(chapterId);
+    const hasDraft = Boolean(backup && (backup.patch || backup.updates || backup.draft));
+    const isNewer = Boolean(backup && (!activeChapter?.updatedAt
+      || new Date(backup.backedUpAt || 0) > new Date(activeChapter.updatedAt)));
+    setRecoveryDraft(hasDraft && isNewer ? backup : null);
+  }, [activeChapter?.id, activeChapter?.updatedAt, activeSaveState?.status, activeSaveState?.draftVersion]);
+
+  const handleRecoverDraft = async () => {
+    if (!activeChapter?.id || !recoveryDraft) return;
+    const backup = recoveryDraft;
+    const pageIndex = Number.isInteger(Number(backup.pageIndex)) ? Number(backup.pageIndex) : safePageIndex;
+    const isPageDraft = backup.draft?.kind === 'page-draft' || (!backup.patch && backup.updates);
+    const patch = backup.patch && typeof backup.patch === 'object' ? backup.patch : null;
+    if (!patch && !isPageDraft) {
+      notify('This backup contains a structural change. Reload the chapter and review the page before retrying it.', 'error');
+      return;
+    }
+    setManualSaving(true);
+    try {
+      await enqueueChapterSave(activeChapter.id, {
+        pageIndex,
+        updates: isPageDraft ? (backup.updates || backup.draft?.updates || {}) : {},
+        patch,
+        draft: backup.draft || backup.updates
+      });
+      await coordinatorRef.current.flush(activeChapter.id);
+      setRecoveryDraft(null);
+      notify('Recovered draft saved after a revision check.');
+    } catch (error) {
+      notify(error.message || 'The recovered draft could not be saved. It remains on this device.', 'error');
+    } finally {
+      setManualSaving(false);
+    }
+  };
+
+  const handleDismissRecovery = () => {
+    if (!activeChapter?.id || saving) return;
+    clearLocalDraftBackup(activeChapter.id);
+    coordinatorRef.current.acknowledge(activeChapter.id);
+    setRecoveryDraft(null);
   };
 
   if (!project) return null;
@@ -329,6 +433,64 @@ export default function WritingStudioView({
           </button>
         </div>
       </section>
+
+      {(activeSaveState?.error || recoveryDraft || saving) && (
+        <section
+          aria-live="polite"
+          aria-label="Chapter save and recovery status"
+          className="rounded-2xl border border-amber-300/60 bg-amber-950/40 p-4 space-y-3"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold" style={{ color: '#FDE08D' }}>
+                {activeSaveState?.error
+                  ? 'Save needs your attention — your draft is preserved.'
+                  : saving
+                    ? 'Saving this chapter…'
+                    : 'An unsaved draft backup is available.'}
+              </p>
+              <p className="text-xs mt-1" style={{ color: '#F3D78B' }}>
+                {activeSaveState?.error?.message ||
+                  (saving
+                    ? 'Page edits, layout changes, and structural changes are serialized for this chapter.'
+                    : 'You can save the recovered draft after a revision check, or discard the local backup.')}
+              </p>
+            </div>
+            {recoveryDraft && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleRecoverDraft}
+                  disabled={saving}
+                  className="min-h-10 px-3 py-2 rounded-xl text-xs font-bold disabled:opacity-50"
+                  style={GOLD_BTN_STYLE}
+                >
+                  Save recovered draft
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDismissRecovery}
+                  disabled={saving}
+                  className="min-h-10 px-3 py-2 rounded-xl text-xs font-bold disabled:opacity-50"
+                  style={NAVY_BTN_STYLE}
+                >
+                  Discard local backup
+                </button>
+              </div>
+            )}
+          </div>
+          {activeSaveState?.error && !recoveryDraft && (
+            <button
+              type="button"
+              onClick={() => coordinatorRef.current.acknowledge(activeChapter?.id)}
+              className="min-h-10 px-3 py-2 rounded-xl text-xs font-bold"
+              style={NAVY_BTN_STYLE}
+            >
+              Dismiss save error
+            </button>
+          )}
+        </section>
+      )}
 
       <BookAppearanceControls
         project={project}
@@ -416,6 +578,7 @@ export default function WritingStudioView({
                 onSaveChapter={trackedSaveCurrentPage}
                 onRegisterSave={registerActivePageSave}
                 onRegisterPreview={registerActivePagePreview}
+                onDraftChange={markActivePageDirty}
                 onAssetsChanged={onAssetsChanged}
                 onOpenAiSettings={onOpenAiSettings}
               />

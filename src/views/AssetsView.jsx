@@ -21,6 +21,38 @@ const LICENSE_OPTIONS = [
   { id: 'unknown', label: 'Unverified / Unknown Source (Warning: Do Not Publish Without Clearance)' }
 ];
 
+export function buildAssetUsageSummary(asset) {
+  const locations = (asset?.usageLocations || []).map((location) => {
+    if (location.type === 'cover') return 'Cover design';
+    if (location.type === 'introduction') return 'Introduction';
+    const chapter = location.chapterTitle ? `“${location.chapterTitle}”` : 'Chapter';
+    return `${chapter}${location.pageId ? `, page ${location.pageId}` : ''}`;
+  });
+  return locations.length > 0
+    ? `Referenced in: ${[...new Set(locations)].join('; ')}`
+    : 'Not yet referenced in the book';
+}
+
+export function buildAssetDeleteReport(asset) {
+  if (!asset) return 'Asset report unavailable. No asset was deleted.';
+  const locations = (asset.usageLocations || []).map((location) => {
+    const chapter = location.chapterTitle ? ` in “${location.chapterTitle}”` : '';
+    const page = location.pageId ? `, page ${location.pageId}` : '';
+    const path = location.path ? ` (${location.path})` : '';
+    if (location.type === 'cover') return `• Cover design${path}`;
+    if (location.type === 'introduction') return `• Introduction${path}`;
+    return `• ${location.type || 'Book content'}${chapter}${page}${path}`;
+  });
+  return [
+    `Review deletion of “${asset.originalName || asset.filename || asset.id}”.`,
+    asset.isUnused ? 'No current book references were found.' : 'Current book references:',
+    ...locations,
+    '',
+    'A local JSON backup will be created before permanent deletion.',
+    asset.isUnused ? '' : 'Remaining manuscript references will not be removed automatically; review them after deletion.'
+  ].filter(Boolean).join('\n');
+}
+
 export default function AssetsView({
   project,
   assets = [],
@@ -168,15 +200,76 @@ export default function AssetsView({
   };
 
   const handleDeleteAsset = async (assetId) => {
-    if (!window.confirm('Remove this asset from the project?')) return;
-    await apiRequest(`/api/projects/${project.id}/assets/${assetId}`, { method: 'DELETE' });
-    await onAssetsChanged();
+    if (!project?.id) return;
+    setError('');
+    setStatusMsg('');
+    try {
+      let report;
+      try {
+        report = await apiRequest(`/api/projects/${project.id}/assets/${assetId}`, {
+          method: 'DELETE',
+          body: {}
+        });
+      } catch (requestError) {
+        if (requestError.status !== 409 || !requestError.data?.asset) throw requestError;
+        report = requestError.data;
+      }
+
+      const confirmed = window.confirm(buildAssetDeleteReport(report.asset));
+      if (!confirmed) {
+        setStatusMsg('Deletion cancelled. No asset was deleted.');
+        return;
+      }
+      const res = await apiRequest(`/api/projects/${project.id}/assets/${assetId}`, {
+        method: 'DELETE',
+        body: {
+          confirmDelete: true,
+          usageSignature: report.asset.usageSignature
+        }
+      });
+      await onAssetsChanged();
+      setStatusMsg(
+        `Asset deleted. Backup: ${res.backup?.filename || 'created locally'}.${res.warning ? ` ${res.warning}` : ''}`
+      );
+    } catch (requestError) {
+      setError(requestError.message || 'Asset deletion was not completed. No further action was taken.');
+    }
   };
 
   const handleCleanupUnused = async () => {
-    const res = await apiRequest(`/api/projects/${project.id}/assets/cleanup-unused`, { method: 'POST' });
-    await onAssetsChanged();
-    setStatusMsg(`Removed ${res.removedCount || 0} unused asset(s).`);
+    if (!project?.id) return;
+    setError('');
+    setStatusMsg('');
+    try {
+      const report = await apiRequest(`/api/projects/${project.id}/assets/cleanup-unused`, {
+        method: 'POST',
+        body: {}
+      });
+      const candidates = report.candidates || [];
+      if (candidates.length === 0) {
+        setStatusMsg('No unused assets were found. Nothing was deleted.');
+        return;
+      }
+      const reviewList = candidates.slice(0, 6).map((asset) => `• ${asset.originalName}`).join('\n');
+      const confirmed = window.confirm(
+        `Review these unused assets before permanent deletion:\n${reviewList}${candidates.length > 6 ? `\n• …and ${candidates.length - 6} more` : ''}\n\nA local JSON backup will be created. Remove only these reviewed assets?`
+      );
+      if (!confirmed) {
+        setStatusMsg('Cleanup cancelled. No assets were deleted.');
+        return;
+      }
+      const res = await apiRequest(`/api/projects/${project.id}/assets/cleanup-unused`, {
+        method: 'POST',
+        body: { confirmCleanup: true, assetIds: candidates.map((asset) => asset.id) }
+      });
+      await onAssetsChanged();
+      setStatusMsg(
+        `Removed ${res.removedCount || 0} unused asset(s); ${(res.skippedInUse || []).length} referenced asset(s) were protected. ` +
+        `Backup: ${res.backup?.filename || 'not needed'}.`
+      );
+    } catch (requestError) {
+      setError(requestError.message || 'Asset cleanup was not completed.');
+    }
   };
 
   const unusedCount = assets.filter(a => a.isUnused).length;
@@ -384,9 +477,7 @@ export default function AssetsView({
                   )}
                 </div>
                 <div className="text-[11px] text-stone-500">
-                  {asset.usedInChapters?.length > 0
-                    ? `Used in: ${asset.usedInChapters.map(c => c.title).join(', ')}`
-                    : 'Not yet inserted into manuscript'}
+                  {buildAssetUsageSummary(asset)}
                 </div>
               </div>
             </div>

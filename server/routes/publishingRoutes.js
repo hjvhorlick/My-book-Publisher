@@ -5,7 +5,9 @@ const { db, countWordsFromHtml } = require('../db');
 const { requireAuth, verifyProjectOwnership } = require('../auth');
 const { formatFormattingRow, formatMetadataRow, hydrateProjectSummary, formatChapterRow } = require('./projectRoutes');
 const { runManuscriptReview } = require('../reviewEngine');
+const { createInitialChapterVersion } = require('../versioning');
 const { parseImportedFile } = require('../importEngine');
+const { chapterForLegacyExport } = require('../exportAdapter');
 const {
   generateDocxExport,
   generatePdfExport,
@@ -66,6 +68,10 @@ router.get('/:projectId/export/:format', requireAuth, async (req, res) => {
     if (!bundle.chapters || bundle.chapters.length === 0) {
       return res.status(400).json({ error: 'Cannot export an empty manuscript with zero chapters. Add at least one chapter first.' });
     }
+    const exportBundle = {
+      ...bundle,
+      chapters: bundle.chapters.map(chapterForLegacyExport)
+    };
 
     const safeSlug = (bundle.project.title || 'manuscript')
       .toLowerCase()
@@ -73,21 +79,21 @@ router.get('/:projectId/export/:format', requireAuth, async (req, res) => {
       .replace(/^-|-$/g, '') || 'manuscript';
 
     if (format === 'docx') {
-      const buffer = await generateDocxExport(bundle);
+      const buffer = await generateDocxExport(exportBundle);
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
       res.setHeader('Content-Disposition', `attachment; filename="${safeSlug}.docx"`);
       return res.send(buffer);
     }
 
     if (format === 'pdf') {
-      const buffer = await generatePdfExport(bundle);
+      const buffer = await generatePdfExport(exportBundle);
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="${safeSlug}.pdf"`);
       return res.send(buffer);
     }
 
     if (format === 'epub') {
-      const buffer = await generateEpubExport(bundle);
+      const buffer = await generateEpubExport(exportBundle);
       res.setHeader('Content-Type', 'application/epub+zip');
       res.setHeader('Content-Disposition', `attachment; filename="${safeSlug}.epub"`);
       return res.send(buffer);
@@ -98,7 +104,7 @@ router.get('/:projectId/export/:format', requireAuth, async (req, res) => {
         exportedAt: new Date().toISOString(),
         generator: 'Folio & Quill Book Publishing Studio',
         project: hydrateProjectSummary(bundle.project),
-        chapters: bundle.chapters.map(formatChapterRow),
+        chapters: exportBundle.chapters.map(formatChapterRow),
         formatting: bundle.formatting,
         metadata: bundle.metadata,
         notes: bundle.notes
@@ -179,6 +185,11 @@ router.post('/import/commit', requireAuth, (req, res) => {
           INSERT INTO chapters (id, project_id, stage_key, title, subtitle, section_type, order_index, content_html, synopsis, word_count, target_words, status, is_optional, guidance_json, version, created_at, updated_at)
           VALUES (?, ?, 'imported', ?, '', 'chapter', ?, ?, 'Imported section', ?, 2500, 'drafting', 0, '{}', 1, ?, ?)
         `).run(chId, targetProjectId, ch.title || `Imported Chapter`, nextOrder++, html, wc, now, now);
+        if (ch.structuredData && typeof ch.structuredData === 'object' && !Array.isArray(ch.structuredData)) {
+          db.prepare('UPDATE chapters SET structured_data_json = ? WHERE id = ?')
+            .run(JSON.stringify(ch.structuredData), chId);
+        }
+        createInitialChapterVersion(chId, { label: 'Imported page baseline', createdAt: now });
       }
 
       db.prepare('UPDATE projects SET updated_at = ? WHERE id = ?').run(now, targetProjectId);
@@ -216,6 +227,11 @@ router.post('/import/commit', requireAuth, (req, res) => {
         INSERT INTO chapters (id, project_id, stage_key, title, subtitle, section_type, order_index, content_html, synopsis, word_count, target_words, status, is_optional, guidance_json, version, created_at, updated_at)
         VALUES (?, ?, 'imported', ?, '', 'chapter', ?, ?, 'Imported chapter', ?, 2500, 'drafting', 0, '{}', 1, ?, ?)
       `).run(chId, projectId, ch.title || `Chapter ${idx + 1}`, idx, html, wc, now, now);
+      if (ch.structuredData && typeof ch.structuredData === 'object' && !Array.isArray(ch.structuredData)) {
+        db.prepare('UPDATE chapters SET structured_data_json = ? WHERE id = ?')
+          .run(JSON.stringify(ch.structuredData), chId);
+      }
+      createInitialChapterVersion(chId, { label: 'Imported page baseline', createdAt: now });
     });
 
     if (firstChId) {

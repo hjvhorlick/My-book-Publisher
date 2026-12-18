@@ -1,0 +1,180 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1040" viewBox="0 0 1600 1040" role="img" aria-labelledby="title desc">
+  <title id="title">Smart Publisher proposed upgraded editor wireframe</title>
+  <desc id="desc">Concept only. A three-column editor with book outline, semantic page canvas and block toolbar, and an inspector with explicit AI suggestion approval. Screen, Print and EPUB preview modes are shown separately.</desc>
+  <defs>
+    <style>
+      .sans { font-family: "DejaVu Sans", Arial, sans-serif; }
+      .serif { font-family: "DejaVu Serif", Georgia, serif; }
+      .label { font-family: "DejaVu Sans", Arial, sans-serif; font-size: 12px; font-weight: 700; letter-spacing: 1.4px; }
+      .small { font-family: "DejaVu Sans", Arial, sans-serif; font-size: 13px; }
+      .body { font-family: "DejaVu Sans", Arial, sans-serif; font-size: 15px; }
+      .button { font-family: "DejaVu Sans", Arial, sans-serif; font-size: 13px; font-weight: 700; }
+    </style>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#1c2333" flood-opacity="0.12"/>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="1040" fill="#F3F0E8"/>
+  <!-- Application header -->
+  <rect x="0" y="0" width="1600" height="76" fill="#102A43"/>
+  <rect x="24" y="18" width="40" height="40" rx="10" fill="#D9A441"/>
+  <path d="M34 29h20v18H34z M39 24h20v18" fill="none" stroke="#102A43" stroke-width="2"/>
+  <text x="78" y="34" class="sans" font-size="18" font-weight="700" fill="#FFFFFF">SMART PUBLISHER</text>
+  <text x="78" y="55" class="small" fill="#C8D5E3">Pages · The Botanical Table</text>
+  <text x="510" y="45" class="label" fill="#AFC3D6">START   STYLE   INDEX   PAGES   EXPORT</text>
+  <rect x="1130" y="18" width="286" height="40" rx="20" fill="#1D405F"/>
+  <circle cx="1154" cy="38" r="5" fill="#75D5AE"/>
+  <text x="1168" y="43" class="small" fill="#FFFFFF">All changes saved · 14:32</text>
+  <rect x="1430" y="18" width="146" height="40" rx="10" fill="#D9A441"/>
+  <text x="1464" y="43" class="button" fill="#102A43">Export book</text>
+
+  <!-- Preview mode switch -->
+  <text x="26" y="110" class="label" fill="#536174">PREVIEW MODE</text>
+  <rect x="160" y="86" width="398" height="44" rx="12" fill="#DDE2E8"/>
+  <rect x="166" y="92" width="126" height="32" rx="8" fill="#FFFFFF" filter="url(#shadow)"/>
+  <text x="196" y="114" class="button" fill="#102A43">Screen</text>
+  <text x="315" y="114" class="button" fill="#536174">Print</text>
+  <text x="439" y="114" class="button" fill="#536174">EPUB</text>
+  <text x="582" y="114" class="small" fill="#536174">Each mode shows its own capabilities and fallbacks</text>
+  <rect x="1320" y="86" width="256" height="44" rx="12" fill="#FFF7E7" stroke="#D9A441"/>
+  <text x="1340" y="113" class="button" fill="#7A4B00">AI suggestions never auto-insert</text>
+
+  <!-- Left outline -->
+  <rect x="24" y="154" width="260" height="784" rx="18" fill="#FFFFFF" stroke="#D5D9DF" filter="url(#shadow)"/>
+  <text x="44" y="188" class="label" fill="#536174">BOOK OUTLINE</text>
+  <rect x="40" y="206" width="228" height="40" rx="9" fill="#F0F2F5"/>
+  <text x="62" y="232" class="button" fill="#102A43">Outline</text>
+  <text x="157" y="232" class="button" fill="#536174">Assets</text>
+  <text x="44" y="282" class="body" fill="#303C4D">Front matter</text>
+  <text x="62" y="312" class="small" fill="#536174">Cover</text>
+  <text x="62" y="340" class="small" fill="#536174">Introduction</text>
+  <text x="44" y="384" class="body" font-weight="700" fill="#303C4D">Chapter 1 · Botany</text>
+  <rect x="38" y="400" width="232" height="48" rx="9" fill="#E8F0F8" stroke="#3E6C93"/>
+  <circle cx="55" cy="424" r="10" fill="#3E6C93"/>
+  <text x="52" y="428" class="small" font-weight="700" fill="#FFFFFF">1</text>
+  <text x="74" y="421" class="small" font-weight="700" fill="#102A43">Page 1 · Opening</text>
+  <text x="74" y="439" class="small" fill="#536174">6 blocks · selected</text>
+  <text x="62" y="478" class="small" fill="#536174">Page 2 · Field notes</text>
+  <text x="62" y="506" class="small" fill="#536174">Page 3 · Reference</text>
+  <text x="44" y="550" class="body" fill="#303C4D">Chapter 2 · Cultivation</text>
+  <text x="62" y="578" class="small" fill="#536174">Page 1 · Soil</text>
+  <line x1="44" y1="610" x2="264" y2="610" stroke="#E1E5EA"/>
+  <text x="44" y="642" class="label" fill="#536174">PAGE BLOCKS</text>
+  <text x="52" y="674" class="small" fill="#303C4D">↕ Heading</text>
+  <rect x="42" y="690" width="224" height="34" rx="7" fill="#E8F0F8"/>
+  <text x="52" y="712" class="small" font-weight="700" fill="#102A43">↕ Paragraph · selected</text>
+  <text x="52" y="752" class="small" fill="#303C4D">↕ Figure + caption</text>
+  <text x="52" y="780" class="small" fill="#303C4D">↕ Data table</text>
+  <text x="52" y="808" class="small" fill="#303C4D">↕ Footnote reference</text>
+  <rect x="40" y="850" width="228" height="68" rx="10" fill="#F5F7F9"/>
+  <text x="52" y="875" class="small" fill="#536174">Reorder by drag or keyboard.</text>
+  <text x="52" y="897" class="small" fill="#536174">Stable IDs protect references.</text>
+
+  <!-- Center editing toolbar -->
+  <rect x="304" y="154" width="850" height="64" rx="16" fill="#FFFFFF" stroke="#D5D9DF" filter="url(#shadow)"/>
+  <text x="326" y="193" class="button" fill="#303C4D">↶  ↷</text>
+  <line x1="390" y1="170" x2="390" y2="202" stroke="#D5D9DF"/>
+  <text x="410" y="193" class="button" fill="#303C4D">Paragraph ▾</text>
+  <text x="532" y="193" class="button" fill="#303C4D">B   I   U   Aᵇ</text>
+  <line x1="640" y1="170" x2="640" y2="202" stroke="#D5D9DF"/>
+  <text x="660" y="193" class="button" fill="#303C4D">+ Block ▾</text>
+  <text x="770" y="193" class="button" fill="#303C4D">Image</text>
+  <text x="840" y="193" class="button" fill="#303C4D">Table</text>
+  <text x="910" y="193" class="button" fill="#303C4D">Quote</text>
+  <rect x="1000" y="166" width="134" height="40" rx="10" fill="#102A43"/>
+  <text x="1020" y="191" class="button" fill="#FFFFFF">Review with AI</text>
+
+  <!-- Center canvas background -->
+  <rect x="304" y="238" width="850" height="700" rx="18" fill="#E4E7EB"/>
+  <text x="330" y="270" class="small" fill="#536174">Structured flow canvas · template regions, not absolute-position screenshots</text>
+  <!-- Paper -->
+  <rect x="454" y="292" width="552" height="618" rx="3" fill="#FFFFFF" filter="url(#shadow)"/>
+  <text x="486" y="326" class="small" fill="#7A8492">THE BOTANICAL TABLE</text>
+  <text x="834" y="326" class="small" fill="#7A8492">CHAPTER 1</text>
+  <line x1="486" y1="342" x2="974" y2="342" stroke="#D9A441"/>
+  <text x="486" y="382" class="serif" font-size="27" font-weight="700" fill="#1D2B3A">The garden in winter</text>
+  <text x="486" y="410" class="serif" font-size="15" font-style="italic" fill="#536174">Notes on patience, soil, and renewal</text>
+
+  <!-- Selected paragraph block -->
+  <rect x="478" y="434" width="504" height="112" rx="7" fill="#F8FBFF" stroke="#3E6C93" stroke-width="2" stroke-dasharray="5 3"/>
+  <rect x="478" y="434" width="126" height="24" rx="7" fill="#3E6C93"/>
+  <text x="488" y="451" class="small" font-size="11" font-weight="700" fill="#FFFFFF">PARAGRAPH · SELECTED</text>
+  <text x="494" y="480" class="serif" font-size="16" fill="#253444">Winter reveals the garden’s underlying</text>
+  <text x="494" y="504" class="serif" font-size="16" fill="#253444">structure. A <tspan font-weight="700">dormant bed</tspan> still holds</text>
+  <text x="494" y="528" class="serif" font-size="16" fill="#253444">the promise of next season.[1]</text>
+  <!-- Block action strip -->
+  <rect x="654" y="552" width="328" height="34" rx="9" fill="#102A43"/>
+  <text x="668" y="575" class="small" fill="#FFFFFF">↑ Move   ↓ Move   Duplicate   Delete</text>
+
+  <!-- Figure block -->
+  <rect x="486" y="604" width="226" height="142" rx="4" fill="#E8EFEA" stroke="#B7C8BB"/>
+  <circle cx="664" cy="632" r="15" fill="#D9A441" opacity="0.75"/>
+  <path d="M486 720 L556 646 L606 700 L650 660 L712 724 L712 746 L486 746 Z" fill="#78977E"/>
+  <path d="M486 730 L570 684 L628 730 L678 698 L712 724 L712 746 L486 746 Z" fill="#486B55"/>
+  <text x="486" y="770" class="small" font-style="italic" fill="#536174">Figure 1 · Winter beds</text>
+  <text x="736" y="626" class="label" fill="#536174">SEMANTIC FIGURE</text>
+  <text x="736" y="654" class="small" fill="#303C4D">Asset ID + crop data</text>
+  <text x="736" y="678" class="small" fill="#303C4D">Alt text + caption</text>
+  <text x="736" y="702" class="small" fill="#303C4D">Rights metadata</text>
+  <text x="736" y="730" class="small" fill="#536174">Editable in every</text>
+  <text x="736" y="750" class="small" fill="#536174">supported format</text>
+
+  <!-- Table block -->
+  <text x="486" y="818" class="label" fill="#536174">TABLE · CAPTION + HEADER CELLS</text>
+  <rect x="486" y="832" width="488" height="38" fill="#E8F0F8" stroke="#AEBBC8"/>
+  <rect x="486" y="870" width="488" height="28" fill="#FFFFFF" stroke="#AEBBC8"/>
+  <line x1="730" y1="832" x2="730" y2="898" stroke="#AEBBC8"/>
+  <text x="500" y="857" class="small" font-weight="700" fill="#303C4D">Bed</text>
+  <text x="746" y="857" class="small" font-weight="700" fill="#303C4D">Winter action</text>
+  <text x="500" y="889" class="small" fill="#303C4D">North</text>
+  <text x="746" y="889" class="small" fill="#303C4D">Mulch</text>
+
+  <!-- Right inspector -->
+  <rect x="1174" y="154" width="402" height="784" rx="18" fill="#FFFFFF" stroke="#D5D9DF" filter="url(#shadow)"/>
+  <text x="1196" y="188" class="label" fill="#536174">INSPECTOR</text>
+  <rect x="1190" y="206" width="370" height="42" rx="9" fill="#F0F2F5"/>
+  <rect x="1196" y="212" width="112" height="30" rx="7" fill="#FFFFFF"/>
+  <text x="1212" y="233" class="button" fill="#102A43">Block</text>
+  <text x="1330" y="233" class="button" fill="#536174">Style</text>
+  <text x="1432" y="233" class="button" fill="#536174">Review</text>
+  <text x="1196" y="284" class="body" font-weight="700" fill="#303C4D">Selected paragraph</text>
+  <text x="1196" y="316" class="small" fill="#536174">Semantic role</text>
+  <rect x="1360" y="292" width="194" height="36" rx="8" fill="#F7F8FA" stroke="#CCD3DA"/>
+  <text x="1374" y="316" class="small" fill="#303C4D">Body text ▾</text>
+  <text x="1196" y="356" class="small" fill="#536174">Paragraph spacing</text>
+  <rect x="1360" y="332" width="194" height="36" rx="8" fill="#F7F8FA" stroke="#CCD3DA"/>
+  <text x="1374" y="356" class="small" fill="#303C4D">After · 8 pt</text>
+  <text x="1196" y="396" class="small" fill="#536174">Alignment</text>
+  <rect x="1360" y="372" width="194" height="36" rx="8" fill="#F7F8FA" stroke="#CCD3DA"/>
+  <text x="1374" y="396" class="small" fill="#303C4D">Left / inherited ▾</text>
+  <rect x="1194" y="426" width="362" height="58" rx="10" fill="#EDF7F1" stroke="#9AC7AC"/>
+  <text x="1208" y="450" class="small" font-weight="700" fill="#25634A">FORMAT SUPPORT</text>
+  <text x="1208" y="472" class="small" fill="#25634A">DOCX ✓   PDF ✓   EPUB ✓</text>
+  <text x="1196" y="516" class="small" fill="#536174">Changes here affect this block only.</text>
+  <text x="1196" y="540" class="small" fill="#536174">Book-wide changes require confirmation.</text>
+  <line x1="1194" y1="566" x2="1556" y2="566" stroke="#E1E5EA"/>
+
+  <!-- AI review card -->
+  <rect x="1194" y="590" width="362" height="326" rx="14" fill="#FFF9EE" stroke="#D9A441" stroke-width="2"/>
+  <text x="1210" y="622" class="label" fill="#7A4B00">AI SUGGESTION · NOT INSERTED</text>
+  <text x="1210" y="650" class="small" fill="#536174">Target: selected paragraph only</text>
+  <text x="1210" y="682" class="small" font-weight="700" fill="#303C4D">Context you approved to send</text>
+  <text x="1210" y="706" class="small" fill="#536174">This paragraph + chapter synopsis</text>
+  <rect x="1210" y="726" width="330" height="74" rx="8" fill="#FFFFFF" stroke="#E2D3B7"/>
+  <text x="1222" y="750" class="small" font-style="italic" fill="#536174">“Consider making the connection</text>
+  <text x="1222" y="772" class="small" font-style="italic" fill="#536174">between dormancy and renewal</text>
+  <text x="1222" y="794" class="small" font-style="italic" fill="#536174">more concrete…”</text>
+  <rect x="1210" y="814" width="142" height="38" rx="9" fill="#102A43"/>
+  <text x="1222" y="839" class="button" fill="#FFFFFF">Compare</text>
+  <rect x="1362" y="814" width="178" height="38" rx="9" fill="#D9A441"/>
+  <text x="1374" y="839" class="button" fill="#102A43">Apply if approved</text>
+  <text x="1210" y="884" class="small" fill="#536174">Dismiss leaves the manuscript unchanged.</text>
+
+  <!-- Footer -->
+  <rect x="24" y="958" width="1552" height="58" rx="14" fill="#102A43"/>
+  <circle cx="48" cy="987" r="6" fill="#75D5AE"/>
+  <text x="64" y="992" class="small" fill="#FFFFFF">Semantic document v1 · Page 1 of 3 · 428 words</text>
+  <text x="520" y="992" class="small" fill="#C8D5E3">Keyboard: Ctrl/Cmd+Z undo · Alt+↑/↓ move block · F1 shortcuts</text>
+  <text x="1260" y="992" class="small" fill="#F5D89A">CONCEPT ONLY · NOT IMPLEMENTED</text>
+</svg>

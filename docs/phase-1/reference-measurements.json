@@ -1,0 +1,177 @@
+{
+  "schemaVersion": 1,
+  "kind": "folio-quill.phase1-reference-measurements",
+  "measuredAt": "2026-12-18T23:16:04.354Z",
+  "runtime": {
+    "node": "v22.22.3",
+    "platform": "linux",
+    "arch": "x64"
+  },
+  "git": {
+    "branch": "arena/b1abbe75-my-book-publisher",
+    "baselineCommit": "13057404b79d4c139d21c0bc0cd38b87799ceafd",
+    "workingTreeDirty": true
+  },
+  "fixture": "Synthetic six-category compatibility corpus with generated valid PNG images; no user content.",
+  "savePayloads": {
+    "description": "UTF-8 JSON request-body bytes; headers and multipart overhead excluded.",
+    "cases": [
+      {
+        "chapterId": "ch-fixture-photo",
+        "sectionType": "photo_spread",
+        "rootOnlyBytes": 70,
+        "nestedPatchBytes": 679,
+        "structuredTopLevelKeys": 2,
+        "pageCount": 1,
+        "traversedWordCount": 10,
+        "categoryIndex": 0
+      },
+      {
+        "chapterId": "ch-fixture-cookbook",
+        "sectionType": "recipe",
+        "rootOnlyBytes": 122,
+        "nestedPatchBytes": 419,
+        "structuredTopLevelKeys": 4,
+        "pageCount": 1,
+        "traversedWordCount": 16,
+        "categoryIndex": 1
+      },
+      {
+        "chapterId": "ch-fixture-magazine",
+        "sectionType": "magazine_article",
+        "rootOnlyBytes": 74,
+        "nestedPatchBytes": 328,
+        "structuredTopLevelKeys": 4,
+        "pageCount": 1,
+        "traversedWordCount": 6,
+        "categoryIndex": 2
+      },
+      {
+        "chapterId": "ch-fixture-storybook",
+        "sectionType": "storybook_spread",
+        "rootOnlyBytes": 70,
+        "nestedPatchBytes": 497,
+        "structuredTopLevelKeys": 1,
+        "pageCount": 2,
+        "traversedWordCount": 8,
+        "categoryIndex": 3
+      },
+      {
+        "chapterId": "ch-fixture-informational",
+        "sectionType": "informational_unit",
+        "rootOnlyBytes": 50,
+        "nestedPatchBytes": 426,
+        "structuredTopLevelKeys": 3,
+        "pageCount": 1,
+        "traversedWordCount": 17,
+        "categoryIndex": 4
+      },
+      {
+        "chapterId": "ch-fixture-book",
+        "sectionType": "chapter",
+        "rootOnlyBytes": 70,
+        "nestedPatchBytes": 558,
+        "structuredTopLevelKeys": 2,
+        "pageCount": 2,
+        "traversedWordCount": 10,
+        "categoryIndex": 5
+      }
+    ],
+    "completeDesignSnapshotBytes": 1161,
+    "maximumNestedPatchBytes": 679
+  },
+  "bundle": {
+    "source": "fresh dist/assets produced by npm run build before this script",
+    "files": [
+      {
+        "name": "index-Bha3mNLw.js",
+        "bytes": 559909,
+        "gzipBytes": 160352,
+        "sha256": "e66504cd74ef95037bcccc8b32fcded1b7910580556af3a257489d436bd3f3c0"
+      },
+      {
+        "name": "index-uTjHMv5x.css",
+        "bytes": 68369,
+        "gzipBytes": 11872,
+        "sha256": "80dd0ed62ca100e4857e5e4b8496cc9d1575ce61d1b729fd218f2ad7f9898799"
+      }
+    ],
+    "totalBytes": 628278,
+    "totalGzipBytes": 172224
+  },
+  "exports": {
+    "docx": {
+      "artifact": "data/phase-1-artifacts/phase1-fixture-corpus.docx",
+      "bytes": 12990,
+      "sha256": "5989ed4b5251f427d4d37b2e05b2bc9a6d4fa655dbf7005e48aab88e44469be3",
+      "durationMs": {
+        "runs": [
+          66.801,
+          22.62,
+          18.343
+        ],
+        "median": 22.62,
+        "min": 18.343,
+        "max": 66.801
+      },
+      "packageInspection": {
+        "status": "passed",
+        "checks": [
+          "ZIP package readable",
+          "word/document.xml present"
+        ],
+        "entryCount": 22,
+        "visualInspection": "not performed"
+      }
+    },
+    "pdf": {
+      "artifact": "data/phase-1-artifacts/phase1-fixture-corpus.pdf",
+      "bytes": 18930,
+      "sha256": "624df949c17e54b2150e4948ccc0351ca8efed82956f87490a90f0809e6f966a",
+      "durationMs": {
+        "runs": [
+          56.321,
+          29.035,
+          26.538
+        ],
+        "median": 29.035,
+        "min": 26.538,
+        "max": 56.321
+      },
+      "packageInspection": {
+        "status": "passed",
+        "checks": [
+          "PDF header",
+          "non-trivial byte length"
+        ],
+        "visualInspection": "not performed"
+      }
+    },
+    "epub": {
+      "artifact": "data/phase-1-artifacts/phase1-fixture-corpus.epub",
+      "bytes": 20660,
+      "sha256": "9c23483c29d27bf221327a91fadece588a30c94d52ae4788f5467845fd3a8582",
+      "durationMs": {
+        "runs": [
+          8.276,
+          2.627,
+          2.262
+        ],
+        "median": 2.627,
+        "min": 2.262,
+        "max": 8.276
+      },
+      "packageInspection": {
+        "status": "passed",
+        "checks": [
+          "ZIP package readable",
+          "OEBPS/content.opf present"
+        ],
+        "entryCount": 26,
+        "visualInspection": "not performed",
+        "epubCheck": "not performed"
+      }
+    }
+  },
+  "verificationBoundary": "Timings and package structure only. No visual-export, accessibility, EPUBCheck, real-provider, platform-upload, printer, e-reader, or hardware verification is claimed."
+}

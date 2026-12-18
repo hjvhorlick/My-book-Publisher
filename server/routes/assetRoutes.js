@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const multer = require('multer');
 const { db } = require('../db');
 const { requireAuth, verifyProjectOwnership } = require('../auth');
+const { loadAssetUsage, formatAssetRow, getAssetUsageSignature, createAssetBackup } = require('../assetUsage');
 const {
   IMAGE_PROVIDERS,
   getImageProviderKeys,
@@ -36,40 +37,6 @@ function validateStockSourceUrl(providerId, value) {
     throw new Error('The source link does not belong to the selected stock-image provider.');
   }
   return url.toString();
-}
-
-function formatAssetRow(row, chapters = []) {
-  const usedInChapters = chapters
-    .filter(ch => (ch.content_html || '').includes(row.id) || (ch.content_html || '').includes(row.filename))
-    .map(ch => ({ id: ch.id, title: ch.title }));
-
-  const requiresAttribution = row.license_type === 'cc_by';
-  const hasCommercialWarning = row.license_type === 'editorial_only' || row.license_type === 'unknown' || row.license_type === 'stock_provider_license' || (requiresAttribution && !row.creator_attribution);
-
-  return {
-    id: row.id,
-    projectId: row.project_id,
-    userId: row.user_id,
-    filename: row.filename,
-    originalName: row.original_name,
-    mimeType: row.mime_type,
-    sizeBytes: row.size_bytes,
-    dataUrl: row.data_url,
-    caption: row.caption || '',
-    altText: row.alt_text || '',
-    sourceUrl: row.source_url || '',
-    creatorAttribution: row.creator_attribution || '',
-    licenseUrl: row.license_url || '',
-    licenseType: row.license_type || 'own_work',
-    placementNotes: row.placement_notes || '',
-    alignment: row.alignment || 'center',
-    widthPercent: row.width_percent || 80,
-    usedInChapters,
-    isUnused: usedInChapters.length === 0,
-    requiresAttribution,
-    hasCommercialWarning,
-    createdAt: row.created_at
-  };
 }
 
 // Search configured stock-image providers for a specific owned project.
@@ -167,9 +134,9 @@ router.post('/import-stock', requireAuth, async (req, res) => {
       now
     );
 
-    const chapters = db.prepare('SELECT id, title, content_html FROM chapters WHERE project_id = ?').all(req.params.projectId);
+    const { usage } = loadAssetUsage(req.params.projectId);
     const row = db.prepare('SELECT * FROM assets WHERE id = ?').get(id);
-    return res.status(201).json({ asset: formatAssetRow(row, chapters) });
+    return res.status(201).json({ asset: formatAssetRow(row, usage.assets[id]) });
   } catch (error) {
     const message = error.message || 'Could not import this stock image.';
     const status = /8 MB book-asset limit/i.test(message) ? 413 : 502;
@@ -183,9 +150,8 @@ router.get('/', requireAuth, (req, res) => {
   if (ownership.error) {
     return res.status(ownership.status).json({ error: ownership.error });
   }
-  const chapters = db.prepare('SELECT id, title, content_html FROM chapters WHERE project_id = ?').all(req.params.projectId);
-  const rows = db.prepare('SELECT * FROM assets WHERE project_id = ? ORDER BY created_at DESC').all(req.params.projectId);
-  return res.json({ assets: rows.map(r => formatAssetRow(r, chapters)) });
+  const { assets: rows, usage } = loadAssetUsage(req.params.projectId);
+  return res.json({ assets: rows.map((row) => formatAssetRow(row, usage.assets[row.id])) });
 });
 
 // Upload image asset (supports multipart file OR JSON base64 dataUrl)
@@ -263,9 +229,9 @@ router.post('/', requireAuth, upload.single('file'), (req, res) => {
       now
     );
 
-    const chapters = db.prepare('SELECT id, title, content_html FROM chapters WHERE project_id = ?').all(req.params.projectId);
+    const { usage } = loadAssetUsage(req.params.projectId);
     const row = db.prepare('SELECT * FROM assets WHERE id = ?').get(id);
-    return res.status(201).json({ asset: formatAssetRow(row, chapters) });
+    return res.status(201).json({ asset: formatAssetRow(row, usage.assets[id]) });
   } catch (err) {
     return res.status(500).json({ error: 'Failed to upload asset.', details: err.message });
   }
@@ -340,49 +306,116 @@ router.put('/:assetId', requireAuth, upload.single('file'), (req, res) => {
       req.params.projectId
     );
 
-    const chapters = db.prepare('SELECT id, title, content_html FROM chapters WHERE project_id = ?').all(req.params.projectId);
+    const { usage } = loadAssetUsage(req.params.projectId);
     const updated = db.prepare('SELECT * FROM assets WHERE id = ?').get(cur.id);
-    return res.json({ asset: formatAssetRow(updated, chapters) });
+    return res.json({ asset: formatAssetRow(updated, usage.assets[cur.id]) });
   } catch (err) {
     return res.status(500).json({ error: 'Failed to update asset.', details: err.message });
   }
 });
 
-// Delete single asset
+// Report first, then delete only if the exact reviewed usage is still current.
 router.delete('/:assetId', requireAuth, (req, res) => {
   const ownership = verifyProjectOwnership(req.params.projectId, req.user.id);
   if (ownership.error) {
     return res.status(ownership.status).json({ error: ownership.error });
   }
 
-  const cur = db.prepare('SELECT id FROM assets WHERE id = ? AND project_id = ?').get(req.params.assetId, req.params.projectId);
-  if (!cur) {
+  const { assets, usage } = loadAssetUsage(req.params.projectId);
+  const current = assets.find((asset) => asset.id === req.params.assetId);
+  if (!current) {
     return res.status(404).json({ error: 'Asset not found.' });
   }
-  db.prepare('DELETE FROM assets WHERE id = ?').run(req.params.assetId);
-  return res.json({ success: true });
+  const usageEntry = usage.assets[current.id];
+  const confirmed = req.body?.confirmDelete === true || req.query.confirm === 'true';
+  const formattedAsset = formatAssetRow(current, usageEntry);
+  if (!confirmed) {
+    if (!usageEntry.isUnused) {
+      return res.status(409).json({
+        error: 'This asset is still referenced by the book. Review every location and confirm deletion explicitly.',
+        code: 'ASSET_IN_USE',
+        confirmationRequired: true,
+        removedCount: 0,
+        asset: formattedAsset
+      });
+    }
+    return res.json({
+      confirmationRequired: true,
+      removedCount: 0,
+      asset: formattedAsset,
+      message: 'Review this unused asset, then confirm deletion explicitly. No asset was deleted and no backup was needed yet.'
+    });
+  }
+
+  const latest = loadAssetUsage(req.params.projectId);
+  const latestCurrent = latest.assets.find((asset) => asset.id === current.id);
+  const latestEntry = latestCurrent ? latest.usage.assets[latestCurrent.id] : null;
+  const submittedSignature = req.body?.usageSignature || req.query.usageSignature || '';
+  if (!latestCurrent || !latestEntry || submittedSignature !== getAssetUsageSignature(latestEntry)) {
+    return res.status(409).json({
+      error: 'The asset or its references changed after the report. Review the new report before deleting it.',
+      code: 'ASSET_USAGE_CHANGED',
+      confirmationRequired: true,
+      removedCount: 0,
+      asset: latestCurrent ? formatAssetRow(latestCurrent, latestEntry) : null
+    });
+  }
+
+  const backup = createAssetBackup(req.params.projectId, [latestCurrent], latest.usage.assets, 'single-asset-delete');
+  db.prepare('DELETE FROM assets WHERE id = ? AND project_id = ?').run(latestCurrent.id, req.params.projectId);
+  return res.json({
+    success: true,
+    backup,
+    removedAsset: { id: latestCurrent.id, wasInUse: !latestEntry.isUnused },
+    warning: latestEntry.isUnused ? null : 'The asset was deleted after confirmation. Review any remaining references in the book.'
+  });
 });
 
-// Remove all unused assets for a project
+// Report unused assets first; confirmed cleanup revalidates every requested ID.
 router.post('/cleanup-unused', requireAuth, (req, res) => {
   const ownership = verifyProjectOwnership(req.params.projectId, req.user.id);
   if (ownership.error) {
     return res.status(ownership.status).json({ error: ownership.error });
   }
 
-  const chapters = db.prepare('SELECT content_html FROM chapters WHERE project_id = ?').all(req.params.projectId);
-  const assets = db.prepare('SELECT id, filename FROM assets WHERE project_id = ?').all(req.params.projectId);
-
-  let removedCount = 0;
-  for (const a of assets) {
-    const isUsed = chapters.some(ch => (ch.content_html || '').includes(a.id) || (ch.content_html || '').includes(a.filename));
-    if (!isUsed) {
-      db.prepare('DELETE FROM assets WHERE id = ?').run(a.id);
-      removedCount++;
-    }
+  const { assets, usage } = loadAssetUsage(req.params.projectId);
+  const candidates = assets
+    .filter((asset) => usage.assets[asset.id]?.isUnused)
+    .map((asset) => formatAssetRow(asset, usage.assets[asset.id]));
+  if (req.body?.confirmCleanup !== true) {
+    return res.json({
+      confirmationRequired: true,
+      removedCount: 0,
+      candidates,
+      message: 'Review the candidate list, then submit its asset IDs with confirmCleanup=true. No assets were deleted.'
+    });
   }
 
-  return res.json({ removedCount });
+  if (!Array.isArray(req.body.assetIds) || req.body.assetIds.length === 0) {
+    return res.status(400).json({ error: 'Choose the reviewed asset IDs to remove before confirming cleanup.' });
+  }
+  const requestedIds = new Set(req.body.assetIds.map(String));
+  const selected = assets.filter((asset) => requestedIds.has(asset.id));
+  const skippedInUse = selected
+    .filter((asset) => !usage.assets[asset.id]?.isUnused)
+    .map((asset) => formatAssetRow(asset, usage.assets[asset.id]));
+  const removable = selected.filter((asset) => usage.assets[asset.id]?.isUnused);
+  const backup = createAssetBackup(req.params.projectId, removable, usage.assets, 'confirmed-unused-cleanup');
+
+  const deleteStatement = db.prepare('DELETE FROM assets WHERE id = ? AND project_id = ?');
+  let removedCount = 0;
+  for (const asset of removable) {
+    removedCount += Number(deleteStatement.run(asset.id, req.params.projectId).changes || 0);
+  }
+  return res.json({
+    confirmationRequired: false,
+    removedCount,
+    removedIds: removable.map((asset) => asset.id),
+    skippedInUse,
+    missingIds: [...requestedIds].filter((id) => !selected.some((asset) => asset.id === id)),
+    backup,
+    message: 'Cleanup revalidated every reference. Only assets that remained unused were removed.'
+  });
 });
 
 module.exports = router;

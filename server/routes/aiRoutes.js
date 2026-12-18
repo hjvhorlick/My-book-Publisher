@@ -43,7 +43,7 @@ function formatProviderSettings(userId) {
       id: provider.id,
       name: provider.name,
       description: provider.id === 'gemini' && envGeminiKey
-        ? 'Connected to Google Gemini via AI Studio. Ready for writing assistance.'
+        ? 'Environment key detected. It is selected only when no account provider is configured; availability and cost are not verified.'
         : provider.description,
       configured: Boolean(row?.encrypted_api_key),
       keyLastFour,
@@ -339,17 +339,42 @@ function tightenProse(passage = '') {
 }
 
 router.get('/status', requireAuth, (req, res) => {
-  const hasCloudKey = Boolean(process.env.OPENAI_API_KEY || process.env.ANTHROPIC_API_KEY);
+  const providerSettings = formatProviderSettings(req.user.id);
+  const userProviders = providerSettings.filter((provider) => provider.configured);
+  // Match /api/ai/generate: an environment Gemini key is selected only when
+  // the account has no saved provider rows. Do not advertise an unused key.
+  const selectedProviders = userProviders.length > 0
+    ? userProviders.map((provider) => ({ ...provider, source: 'user' }))
+    : providerSettings
+        .filter((provider) => provider.id === 'gemini' && Boolean(process.env.GEMINI_API_KEY))
+        .map((provider) => ({ ...provider, source: 'environment' }));
+  const configuredProviders = selectedProviders
+    .map(({ id, name, model, source }) => ({ id, name, model, source }));
+  const hasCloudProvider = configuredProviders.length > 0;
+  const localProviderName = 'Local Editorial & Literary Engine (On-Server)';
+  const localPrivacyNotice = 'Local editorial actions run on this server. The /api/ai/assist endpoint does not send manuscript text to external AI providers.';
+  const generatePrivacyNotice = hasCloudProvider
+    ? 'Context text is sent to the selected external provider only after an explicit /api/ai/generate action. Review the context and provider terms before use; configuration does not verify availability or cost.'
+    : 'No external generation provider is configured for this account. Connect a provider before using /api/ai/generate.';
+
   return res.json({
-    cloudProviderConfigured: hasCloudKey,
-    providerName: process.env.OPENAI_API_KEY
-      ? 'OpenAI API'
-      : process.env.ANTHROPIC_API_KEY
-        ? 'Anthropic API'
-        : 'Local Editorial & Literary Engine (Privacy-First On-Server)',
-    privacyNotice: hasCloudKey
-      ? 'External AI assistance is only invoked when you explicitly click an assistant action. Your manuscript is never sent automatically in the background.'
-      : 'No external cloud AI key is configured. All editorial analysis, brainstorming, repetition checks, and synopsis generation run locally on this server with 100% data privacy.'
+    cloudProviderConfigured: hasCloudProvider,
+    configuredProviders,
+    // Existing assistant panels consume these fields for /api/ai/assist.
+    providerName: localProviderName,
+    privacyNotice: `${localPrivacyNotice} ${generatePrivacyNotice}`,
+    endpoints: {
+      assist: {
+        mode: 'local_on_server',
+        providerName: localProviderName,
+        privacyNotice: localPrivacyNotice
+      },
+      generate: {
+        mode: hasCloudProvider ? 'external_on_explicit_action' : 'unavailable',
+        configuredProviders,
+        privacyNotice: generatePrivacyNotice
+      }
+    }
   });
 });
 

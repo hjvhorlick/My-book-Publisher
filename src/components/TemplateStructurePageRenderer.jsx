@@ -3,10 +3,12 @@ import { getTemplatePageStructures } from '../data/templatePageStructures';
 import { getAiFieldProfile } from '../data/aiPromptCatalog';
 import { getImageSlotRule } from '../data/slotRules';
 import RichTextField from './RichTextField';
+import { richHtmlToPlainText } from '../utils/richText';
+import { buildLegacyPageSavePatch } from '../../shared/legacyContent.mjs';
 import {
-  normalizeRichHtml,
-  richHtmlToPlainText
-} from '../utils/richText';
+  blockCapabilityNotice,
+  getCategoryBlockDescriptors
+} from '../../shared/blockRegistry.mjs';
 
 /**
  * Card headings are editing labels that name each designed section while
@@ -111,6 +113,7 @@ export default function TemplateStructurePageRenderer({
   onSaveChapter,
   onRegisterSave,
   onRegisterPreview,
+  onDraftChange,
   onUpdateTitle,
   onUpdateBlock,
   onBackToIndex,
@@ -129,7 +132,10 @@ export default function TemplateStructurePageRenderer({
   const [draftData, setDraftData] = useState(incomingStructuredData);
   const [hasDraftChanges, setHasDraftChanges] = useState(false);
   const saveCallbackRef = useRef(onSaveChapter);
+  // This only deduplicates the same draft revision; it never chains requests.
+  // The workspace's chapter coordinator owns transport ordering.
   const flushPromiseRef = useRef(null);
+  const draftRevisionRef = useRef(0);
   const flushDraftRef = useRef(null);
   const previewPatchRef = useRef(null);
   const sd = draftData;
@@ -142,6 +148,7 @@ export default function TemplateStructurePageRenderer({
   };
   const detailSlotCount = Math.max(structure.photoSlots || 1, 1);
   const copy = DEFAULT_COPY[categoryId] || DEFAULT_COPY.photobook;
+  const blockDescriptors = getCategoryBlockDescriptors(categoryId);
   const textColor = palette.pageText;
 
   useEffect(() => {
@@ -178,10 +185,15 @@ export default function TemplateStructurePageRenderer({
 
   const photoSlots = buildPhotoSlots(draftData, detailSlotCount);
 
+  const markDraftDirty = () => {
+    draftRevisionRef.current += 1;
+    setHasDraftChanges(true);
+  };
+
   const saveBlock = (key, value) => {
     if (!editable) return;
     setDraftData((previous) => ({ ...previous, [key]: value }));
-    setHasDraftChanges(true);
+    markDraftDirty();
   };
 
   const saveCaption = (index, key, value) => {
@@ -193,95 +205,61 @@ export default function TemplateStructurePageRenderer({
       );
       return { ...previous, captions: nextSlots };
     });
-    setHasDraftChanges(true);
+    markDraftDirty();
   };
 
   const updateTitle = (value) => {
     if (!editable) return;
     setDraftTitle(value);
-    setHasDraftChanges(true);
+    markDraftDirty();
   };
 
   const updateSubtitle = (value) => {
     if (!editable) return;
     setDraftSubtitle(value);
-    setHasDraftChanges(true);
+    markDraftDirty();
   };
 
-  const buildSavePatch = (titleValue, subtitleValue, dataValue) => {
-    const recipeIngredientText = Array.isArray(dataValue.ingredients)
-      ? dataValue.ingredients.map((item) =>
-          typeof item === 'string'
-            ? item
-            : `${item.quantity || item.amount || ''} ${item.unit || ''} ${item.item || ''}`.trim()
-        ).join('\n')
-      : '';
-    const asFieldHtml = (field) => {
-      if (Array.isArray(field)) return normalizeRichHtml(field.join('\n'));
-      return normalizeRichHtml(field || '');
-    };
-    let contentBlocks;
-    if (categoryId === 'cookbook') {
-      const ingredients = asFieldHtml(dataValue.ingredientsHtml || recipeIngredientText);
-      const steps = asFieldHtml(dataValue.stepsHtml || dataValue.steps);
-      const chefNotes = asFieldHtml(dataValue.chefNotes);
-      contentBlocks = [
-        ingredients && `<h2>Ingredients</h2>${ingredients}`,
-        steps && `<h2>Preparation Steps</h2>${steps}`,
-        chefNotes && `<h2>Chef’s Note</h2>${chefNotes}`
-      ];
-    } else {
-      const fieldsByCategory = {
-        photobook: [dataValue.curatorialNote, ...(Array.isArray(dataValue.captions) ? dataValue.captions.map((photo) => photo?.title) : [])],
-        magazine: [dataValue.articleBody, dataValue.pullQuote, dataValue.sidebarContent],
-        storybook: [dataValue.storyText, dataValue.moral],
-        informational: [dataValue.overview, dataValue.calloutBody, dataValue.roadmapSteps, dataValue.comparisonLeft, dataValue.comparisonRight, dataValue.tableNotes],
-        book: [dataValue.chapterText, dataValue.epigraph, dataValue.marginNote, dataValue.pullQuote]
-      }[categoryId] || [];
-      contentBlocks = fieldsByCategory.map(asFieldHtml);
-    }
-    const contentHtml = contentBlocks.filter(Boolean).join('');
-
-    const pageContentData = { ...dataValue };
-    delete pageContentData.pageStructure;
-    delete pageContentData.mosaicVariant;
-    delete pageContentData.isFlipped;
-    return {
-      title: titleValue,
-      subtitle: subtitleValue,
+  const buildSavePatch = (titleValue, subtitleValue, dataValue) => (
+    buildLegacyPageSavePatch({
+      categoryId,
+      titleValue,
+      subtitleValue,
+      dataValue,
       sectionType: chapter.sectionType,
-      layoutId: visualTemplate.layoutId,
-      // The API merges this partial data object, preserving independent page-layout controls.
-      structuredData: pageContentData,
-      contentHtml
-    };
-  };
+      layoutId: visualTemplate.layoutId
+    })
+  );
 
   const flushDraft = useCallback(() => {
     if (!editable || !chapter?.id || !saveCallbackRef.current) {
       return Promise.resolve();
     }
-    if (flushPromiseRef.current) {
-      return flushPromiseRef.current.then(() => flushDraftRef.current?.());
-    }
     if (!hasDraftChanges) return Promise.resolve();
+    const revision = draftRevisionRef.current;
+    if (flushPromiseRef.current?.revision === revision) {
+      return flushPromiseRef.current.promise;
+    }
 
-    setHasDraftChanges(false);
+    // Do not clear dirty state when the request starts: the author may keep
+    // typing while it is in flight. Only this exact revision may clear it.
     const pending = Promise.resolve()
-      .then(() =>
-        saveCallbackRef.current(
-          chapter.id,
-          buildSavePatch(draftTitle, draftSubtitle, draftData)
-        )
-      )
+      .then(() => saveCallbackRef.current(
+        chapter.id,
+        buildSavePatch(draftTitle, draftSubtitle, draftData)
+      ))
+      .then((savedChapter) => {
+        if (savedChapter && draftRevisionRef.current === revision) setHasDraftChanges(false);
+        return savedChapter;
+      })
       .catch((error) => {
-        setHasDraftChanges(true);
+        if (draftRevisionRef.current === revision) setHasDraftChanges(true);
         throw error;
       })
       .finally(() => {
-        if (flushPromiseRef.current === pending) flushPromiseRef.current = null;
+        if (flushPromiseRef.current?.promise === pending) flushPromiseRef.current = null;
       });
-    flushPromiseRef.current = pending;
+    flushPromiseRef.current = { revision, promise: pending };
     return pending;
   }, [
     editable,
@@ -316,6 +294,29 @@ export default function TemplateStructurePageRenderer({
   // It returns the same patch a save would send — but nothing is written —
   // so the preview shows the current unsaved words exactly as designed.
   previewPatchRef.current = () => buildSavePatch(draftTitle, draftSubtitle, draftData);
+
+  // Report every dirty draft to the workspace coordinator immediately. This
+  // backs up typing even when it arrives while an older request is in flight.
+  useEffect(() => {
+    if (!editable || !hasDraftChanges || !onDraftChange || !chapter?.id) return;
+    onDraftChange(
+      chapter.id,
+      pageIndex,
+      buildSavePatch(draftTitle, draftSubtitle, draftData)
+    );
+  }, [
+    editable,
+    hasDraftChanges,
+    onDraftChange,
+    chapter?.id,
+    chapter?.sectionType,
+    pageIndex,
+    draftTitle,
+    draftSubtitle,
+    draftData,
+    categoryId,
+    visualTemplate.layoutId
+  ]);
 
   useEffect(() => {
     if (!onRegisterPreview) return undefined;
@@ -379,31 +380,43 @@ export default function TemplateStructurePageRenderer({
 
   const textArea = (field, value, options = {}) => {
     const profile = getAiFieldProfile(categoryId, field);
-    const fieldLabel = options.fieldLabel || profile.label;
+    const registryDescriptor = blockDescriptors.find((descriptor) => descriptor.field === field);
+    const fieldLabel = options.fieldLabel || registryDescriptor?.accessibleLabel || profile.label;
     const maxWords = options.maxWords || Math.max(20, Math.min(
       profile.maxWords,
       (options.rows || 4) * 12
     ));
     const placeholder = options.placeholder || `Tap Edit to write the ${fieldLabel.toLowerCase()}…`;
+    const capabilityNotice = registryDescriptor
+      ? blockCapabilityNotice({ type: registryDescriptor.type }, 'screen')
+      : 'Legacy field preserved by the compatibility renderer.';
     return (
-      <RichTextField
-        rows={options.rows || 4}
-        readOnly={!editable}
-        value={value ?? ''}
-        onChange={(html) => updateText(field, html)}
-        onBlur={handleDraftBlur}
-        placeholder={placeholder}
-        className={`focus:outline-none break-words ${options.className || ''}`}
-        style={{
-          ...fieldStyle,
-          lineHeight: options.lineHeight || '1.55',
-          ...options.style
-        }}
-        ariaLabel={options.ariaLabel || fieldLabel}
-        aiConfigured={aiConfigured}
-        aiContext={makeAiContext(field, { ...options, fieldLabel, maxWords })}
-        onOpenAiSettings={onOpenAiSettings}
-      />
+      <div
+        className="contents"
+        data-block-field={field}
+        data-block-type={registryDescriptor?.type || 'paragraph'}
+        data-block-role={registryDescriptor?.role || 'body'}
+        data-block-capability={capabilityNotice}
+      >
+        <RichTextField
+          rows={options.rows || 4}
+          readOnly={!editable}
+          value={value ?? ''}
+          onChange={(html) => updateText(field, html)}
+          onBlur={handleDraftBlur}
+          placeholder={placeholder}
+          className={`focus:outline-none break-words ${options.className || ''}`}
+          style={{
+            ...fieldStyle,
+            lineHeight: options.lineHeight || '1.55',
+            ...options.style
+          }}
+          ariaLabel={options.ariaLabel || fieldLabel}
+          aiConfigured={aiConfigured}
+          aiContext={makeAiContext(field, { ...options, fieldLabel, maxWords })}
+          onOpenAiSettings={onOpenAiSettings}
+        />
+      </div>
     );
   };
 

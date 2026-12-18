@@ -4,6 +4,9 @@ const { db, countWordsFromHtml, sanitizeRichHtmlServer, syncStructuredContentToH
 const { requireAuth, verifyProjectOwnership } = require('../auth');
 const { STARTER_TEMPLATES, PUBLICATION_TYPES, PAGE_LAYOUT_LIBRARY } = require('../templatesData');
 const { formatCustomTemplate } = require('./templateRoutes');
+const { mergeStructuredData, parseObjectDetailed } = require('../documentContract');
+const { createInitialChapterVersion } = require('../versioning');
+const { syncCanonicalRowInDb, canonicalFromRow } = require('../canonicalDocument');
 
 const router = express.Router();
 
@@ -55,6 +58,7 @@ function hydrateProjectSummary(projRow) {
     completedChapters: Number(stats?.completedChapters || 0),
     coverConfig,
     introduction: {
+      ...introduction,
       title: typeof introduction.title === 'string' && introduction.title.trim() ? introduction.title.trim() : '',
       contentHtml: typeof introduction.contentHtml === 'string' ? introduction.contentHtml : ''
     },
@@ -67,8 +71,13 @@ function hydrateProjectSummary(projRow) {
 function formatChapterRow(row) {
   let guidance = {};
   let structuredData = {};
+  let canonicalData = null;
+  let canonicalDataError = null;
   try { guidance = JSON.parse(row.guidance_json || '{}'); } catch { guidance = {}; }
   try { structuredData = JSON.parse(row.structured_data_json || '{}'); } catch { structuredData = {}; }
+  if (row.canonical_data_json) {
+    try { canonicalData = JSON.parse(row.canonical_data_json); } catch { canonicalDataError = 'Stored canonical JSON is malformed.'; }
+  }
   return {
     id: row.id,
     projectId: row.project_id,
@@ -78,6 +87,10 @@ function formatChapterRow(row) {
     sectionType: row.section_type || 'chapter',
     layoutId: row.layout_id || 'longform-chapter',
     structuredData,
+    ...(row.canonical_data_json ? {
+      canonicalData,
+      ...(canonicalDataError ? { canonicalDataError } : {})
+    } : {}),
     orderIndex: row.order_index,
     contentHtml: row.content_html || '',
     synopsis: row.synopsis || '',
@@ -268,10 +281,7 @@ router.post('/', requireAuth, (req, res) => {
         now
       );
 
-      db.prepare(`
-        INSERT INTO chapter_versions (id, chapter_id, project_id, title, content_html, word_count, version_number, label, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 1, 'Initial section creation', ?)
-      `).run(`ver-${crypto.randomUUID()}`, chId, projectId, stage.title || `Section ${idx + 1}`, initialHtml, wc, now);
+      createInitialChapterVersion(chId, { label: 'Page created', createdAt: now });
     });
 
     if (firstChapterId) {
@@ -345,21 +355,7 @@ router.post('/', requireAuth, (req, res) => {
  * reload. Nested plain objects are merged key by key instead.
  */
 function mergeConfigPatch(base, patch) {
-  const merged = { ...base };
-  Object.entries(patch || {}).forEach(([key, value]) => {
-    if (value === undefined) return;
-    if (value === null) {
-      merged[key] = value;
-      return;
-    }
-    const isPlainObject = typeof value === 'object' && !Array.isArray(value);
-    if (isPlainObject && merged[key] && typeof merged[key] === 'object' && !Array.isArray(merged[key])) {
-      merged[key] = mergeConfigPatch(merged[key], value);
-    } else {
-      merged[key] = value;
-    }
-  });
-  return merged;
+  return mergeStructuredData(base, patch);
 }
 
 // Get full project details with strict ownership check
@@ -413,22 +409,37 @@ router.put('/:id', requireAuth, (req, res) => {
     lastOpenedChapterId
   } = req.body || {};
 
-  let mergedCover = {};
-  try { mergedCover = JSON.parse(cur.cover_config_json || '{}'); } catch { mergedCover = {}; }
+  if (Array.isArray(coverConfig) || Array.isArray(introduction)) {
+    return res.status(400).json({ error: 'coverConfig and introduction must be objects when provided.' });
+  }
+  const storedCover = parseObjectDetailed(cur.cover_config_json, {});
+  const storedIntroduction = parseObjectDetailed(cur.introduction_json, {});
+  const invalidFields = [
+    storedCover.error ? { field: 'coverConfig', message: storedCover.error } : null,
+    storedIntroduction.error ? { field: 'introduction', message: storedIntroduction.error } : null
+  ].filter(Boolean);
+  if (invalidFields.length > 0) {
+    return res.status(409).json({
+      error: 'Legacy project JSON needs review before saving. The stored payload was not changed or replaced with an empty object.',
+      code: 'INVALID_LEGACY_JSON',
+      fields: invalidFields
+    });
+  }
+
+  let mergedCover = storedCover.value;
   if (coverConfig && typeof coverConfig === 'object') {
     mergedCover = mergeConfigPatch(mergedCover, coverConfig);
   }
 
-  let mergedIntroduction = {};
-  try { mergedIntroduction = JSON.parse(cur.introduction_json || '{}'); } catch { mergedIntroduction = {}; }
-  if (introduction && typeof introduction === 'object') {
-    mergedIntroduction = {
-      ...mergedIntroduction,
-      ...(introduction.title !== undefined ? { title: String(introduction.title).trim().slice(0, 200) } : {}),
-      ...(introduction.contentHtml !== undefined
-        ? { contentHtml: sanitizeRichHtmlServer(String(introduction.contentHtml || '')) }
-        : {})
-    };
+  let mergedIntroduction = storedIntroduction.value;
+  if (introduction && typeof introduction === 'object' && !Array.isArray(introduction)) {
+    mergedIntroduction = mergeConfigPatch(mergedIntroduction, introduction);
+    if (introduction.title !== undefined) {
+      mergedIntroduction.title = String(introduction.title).trim().slice(0, 200);
+    }
+    if (introduction.contentHtml !== undefined) {
+      mergedIntroduction.contentHtml = sanitizeRichHtmlServer(String(introduction.contentHtml || ''));
+    }
   }
 
   const resolvedBookType = publicationType !== undefined ? String(publicationType) : (bookType !== undefined ? String(bookType) : cur.book_type);
@@ -487,27 +498,50 @@ router.post('/:id/switch-template', requireAuth, (req, res) => {
   }
 
   const now = new Date().toISOString();
+  const existingChapters = db.prepare('SELECT * FROM chapters WHERE project_id = ? ORDER BY order_index ASC').all(ownership.project.id);
+  const invalidGuidance = existingChapters
+    .map((chapter) => ({ chapter, stored: parseObjectDetailed(chapter.guidance_json, {}) }))
+    .find((entry) => entry.stored.error);
+  if (invalidGuidance) {
+    return res.status(409).json({
+      error: 'Legacy chapter guidance needs review before switching templates. No template changes were applied.',
+      code: 'INVALID_LEGACY_JSON',
+      chapterId: invalidGuidance.chapter.id,
+      fields: [{ field: 'guidance', message: invalidGuidance.stored.error }]
+    });
+  }
+  for (const chapter of existingChapters) {
+    if (!chapter.canonical_data_json) continue;
+    try {
+      canonicalFromRow(chapter);
+    } catch (error) {
+      return res.status(409).json({
+        error: 'Canonical chapter JSON needs review before switching templates. No template changes were applied.',
+        code: error.code || 'INVALID_CANONICAL_JSON',
+        chapterId: chapter.id,
+        details: error.details || error.message
+      });
+    }
+  }
+
   db.prepare(`
     UPDATE projects
     SET template_id = ?, book_type = ?, updated_at = ?
     WHERE id = ?
   `).run(tpl.id, tpl.publicationType || tpl.bookType || ownership.project.book_type, now, ownership.project.id);
 
-  const existingChapters = db.prepare('SELECT * FROM chapters WHERE project_id = ? ORDER BY order_index ASC').all(ownership.project.id);
-
   existingChapters.forEach((ch, idx) => {
     const stageMatch = tpl.stages[idx] || tpl.stages[0];
     if (stageMatch) {
-      let currentGuidance = {};
-      try { currentGuidance = JSON.parse(ch.guidance_json || '{}'); } catch { currentGuidance = {}; }
-      const updatedGuidance = {
-        ...stageMatch,
-        completedCriteria: currentGuidance.completedCriteria || [],
-        customNotes: currentGuidance.customNotes || ''
-      };
+      const currentGuidance = parseObjectDetailed(ch.guidance_json, {}).value;
+      const updatedGuidance = mergeStructuredData(currentGuidance, stageMatch);
+      updatedGuidance.completedCriteria = currentGuidance.completedCriteria || [];
+      updatedGuidance.customNotes = currentGuidance.customNotes || '';
       const newLayoutId = applyRecommendedLayouts && stageMatch.layoutId ? stageMatch.layoutId : ch.layout_id;
       db.prepare('UPDATE chapters SET guidance_json = ?, layout_id = ?, updated_at = ? WHERE id = ?')
         .run(JSON.stringify(updatedGuidance), newLayoutId, now, ch.id);
+      const updatedRow = db.prepare('SELECT * FROM chapters WHERE id = ?').get(ch.id);
+      syncCanonicalRowInDb(db, updatedRow);
     }
   });
 
@@ -534,6 +568,7 @@ router.post('/:id/switch-template', requireAuth, (req, res) => {
         now,
         now
       );
+      createInitialChapterVersion(chId, { label: 'Page created from template', createdAt: now });
     }
   }
 
@@ -596,6 +631,7 @@ router.post('/:id/duplicate', requireAuth, (req, res) => {
       newChId, newProjectId, ch.stage_key, ch.title, ch.subtitle, ch.section_type, ch.layout_id || 'longform-chapter', ch.structured_data_json || '{}', ch.order_index,
       ch.content_html, ch.synopsis, ch.word_count, ch.target_words, ch.status, ch.is_optional, ch.guidance_json, now, now
     );
+    createInitialChapterVersion(newChId, { label: 'Duplicated page baseline', createdAt: now });
   });
 
   if (firstNewChId) {

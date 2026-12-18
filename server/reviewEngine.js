@@ -1,4 +1,4 @@
-const { countWordsFromHtml } = require('./db');
+const { collectChapterContent } = require('./documentTraversal');
 
 function stripHtml(html = '') {
   return String(html)
@@ -80,9 +80,10 @@ function runManuscriptReview({ project, chapters = [], formatting = {}, metadata
   const chapterStats = [];
 
   chapters.forEach((ch, idx) => {
-    const html = ch.content_html || '';
-    const plain = stripHtml(html);
-    const wc = countWordsFromHtml(html);
+    const content = collectChapterContent(ch);
+    const html = content.html;
+    const plain = content.text || stripHtml(html);
+    const wc = content.wordCount;
     totalWords += wc;
     totalCharacters += plain.length;
 
@@ -98,7 +99,9 @@ function runManuscriptReview({ project, chapters = [], formatting = {}, metadata
       wordCount: wc,
       targetWords: ch.target_words || 2500,
       status: ch.status,
-      isOptional: Boolean(ch.is_optional)
+      isOptional: Boolean(ch.is_optional),
+      pages: content.pages,
+      wordCountSource: 'shared-document-traversal'
     });
 
     // Check missing / generic chapter title for TOC
@@ -161,21 +164,26 @@ function runManuscriptReview({ project, chapters = [], formatting = {}, metadata
       }
     }
 
-    // Placeholder text detection
-    const placeholderMatches = plain.match(placeholderRegex);
-    if (placeholderMatches && placeholderMatches.length > 0) {
+    // Detect placeholders in each traversed source so nested pages remain locatable.
+    content.entries.forEach((entry) => {
+      const placeholderMatches = entry.text.match(placeholderRegex);
+      if (!placeholderMatches || placeholderMatches.length === 0) return;
       const uniqueMatches = [...new Set(placeholderMatches.map(m => m.toUpperCase()))];
+      const locationSuffix = entry.pageId ? `-${entry.pageId}` : '';
       issues.push({
-        id: `placeholder-${ch.id}`,
+        id: `placeholder-${ch.id}${locationSuffix}`,
         category: 'Editorial',
         severity: 'issue',
         chapterId: ch.id,
         chapterTitle: ch.title,
+        pageId: entry.pageId,
+        pageIndex: entry.pageIndex,
+        sourcePath: entry.path,
         title: `Placeholder text found in "${ch.title}"`,
         description: `Detected unfinished marker(s): ${uniqueMatches.join(', ')}. Replace or remove placeholder notes before exporting.`,
         targetView: 'studio'
       });
-    }
+    });
 
     // Heading hierarchy & repeated subheadings inside chapter
     const headingMatches = [...html.matchAll(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi)];

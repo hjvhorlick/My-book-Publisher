@@ -1,3 +1,10 @@
+import {
+  legacyChapterToCanonical,
+  legacyPageForEditor,
+  mergeLegacyChapterPatch,
+  normalizeLegacyPages
+} from '../../shared/documentModel.mjs';
+
 export const MIN_CHAPTER_PAGE_COUNT = 1;
 
 function pageStructuredData(value) {
@@ -11,66 +18,12 @@ function pageStructuredData(value) {
  * page one in memory. The persisted record is upgraded the first time it is saved.
  */
 export function getChapterPages(chapter) {
-  if (!chapter) return [];
-
-  const rootData = pageStructuredData(chapter.structuredData);
-  const persistedPages = chapter.structuredData?.pages;
-  if (Array.isArray(persistedPages) && persistedPages.length > 0) {
-    return persistedPages.map((page, index) => {
-      const sourcePage = page && typeof page === 'object' ? page : {};
-      const {
-        id,
-        title,
-        subtitle,
-        contentHtml,
-        structuredData,
-        ...legacyPageFields
-      } = sourcePage;
-      return {
-        id: id || `${chapter.id || 'chapter'}-page-${index + 1}`,
-        title: title || '',
-        subtitle: subtitle || '',
-        contentHtml: contentHtml || (index === 0 ? chapter.contentHtml || '' : ''),
-        // Older page arrays sometimes kept category fields beside, rather than inside,
-        // structuredData. Fold their values into the editor view so a save preserves them.
-        structuredData: {
-          ...legacyPageFields,
-          ...pageStructuredData(structuredData)
-        }
-      };
-    });
-  }
-
-  return [
-    {
-      id: `${chapter.id || 'chapter'}-page-1`,
-      title: '',
-      subtitle: '',
-      contentHtml: chapter.contentHtml || '',
-      structuredData: rootData
-    }
-  ];
+  return normalizeLegacyPages(chapter);
 }
 
 /** Compose the chapter-shaped object expected by the page editor for one page. */
 export function getChapterPageForEditor(chapter, pageIndex = 0) {
-  const pages = getChapterPages(chapter);
-  if (!chapter || pages.length === 0) return null;
-
-  const safeIndex = Math.max(0, Math.min(Number(pageIndex) || 0, pages.length - 1));
-  const page = pages[safeIndex];
-  const rootData = pageStructuredData(chapter.structuredData);
-  const pageData = safeIndex === 0
-    ? { ...rootData, ...page.structuredData }
-    : { ...page.structuredData };
-
-  return {
-    ...chapter,
-    title: safeIndex === 0 ? chapter.title : page.title,
-    subtitle: safeIndex === 0 ? (chapter.subtitle || page.subtitle) : page.subtitle,
-    contentHtml: page.contentHtml || '',
-    structuredData: pageData
-  };
+  return legacyPageForEditor(chapter, pageIndex);
 }
 
 /** Convert a page-editor save into the chapter-row update expected by the API. */
@@ -206,4 +159,22 @@ export function buildChapterPagesPatch(chapter, pages) {
     },
     ...(firstPageChanged ? { contentHtml: nextPages[0]?.contentHtml || '' } : {})
   };
+}
+
+/** Add the canonical projection to the same atomic chapter save as legacy data. */
+export function buildCanonicalChapterSavePayload(chapter, patch, { categoryId = null } = {}) {
+  if (!chapter || !patch) return patch || {};
+  const nextLegacyChapter = mergeLegacyChapterPatch(chapter, patch);
+  const canonicalData = legacyChapterToCanonical(nextLegacyChapter, {
+    previousCanonical: chapter.canonicalData || null,
+    categoryId
+  });
+  return { ...patch, canonicalData };
+}
+
+export function getCanonicalChapter(chapter, { categoryId = null } = {}) {
+  return legacyChapterToCanonical(chapter, {
+    previousCanonical: chapter?.canonicalData || null,
+    categoryId
+  });
 }

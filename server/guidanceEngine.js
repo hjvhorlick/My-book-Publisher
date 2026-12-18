@@ -1,5 +1,5 @@
 const { STARTER_TEMPLATES, suggestAnglesForTopic } = require('./templatesData');
-const { countWordsFromHtml } = require('./db');
+const { collectChapterContent } = require('./documentTraversal');
 
 function stripHtml(html = '') {
   return String(html)
@@ -53,14 +53,15 @@ function buildContextualGuidance({ project, chapter, allChapters = [], template 
   const completedCriteria = Array.isArray(storedGuidance.completedCriteria) ? storedGuidance.completedCriteria : [];
   const customNotes = storedGuidance.customNotes || '';
 
-  // Analyze actual chapter content for contextual awareness
-  const plainText = stripHtml(chapter?.content_html || '');
-  const wordCount = countWordsFromHtml(chapter?.content_html || '');
+  // Analyze the same deduplicated nested content used by saves and manuscript review.
+  const content = collectChapterContent(chapter || {});
+  const plainText = content.text || stripHtml(content.html);
+  const wordCount = content.wordCount;
   const targetWords = chapter?.target_words || matchedStage.targetWords || 2500;
   const progressPercent = Math.min(100, Math.round((wordCount / Math.max(1, targetWords)) * 100));
 
-  const hasSubheadings = /<h[234][^>]*>/i.test(chapter?.content_html || '');
-  const hasBlockquote = /<blockquote[^>]*>/i.test(chapter?.content_html || '');
+  const hasSubheadings = /<h[234][^>]*>/i.test(content.html);
+  const hasBlockquote = /<blockquote[^>]*>/i.test(content.html);
   const hasDialogue = /[“"][^”"]+[”"]/.test(plainText);
 
   const dynamicMissingSuggestions = [...commonOmissions];
@@ -153,6 +154,8 @@ function buildContextualGuidance({ project, chapter, allChapters = [], template 
     completedCriteria,
     customNotes,
     wordCount,
+    wordCountSource: 'shared-document-traversal',
+    contentPages: content.pages,
     targetWords,
     progressPercent,
     status: chapter?.status || 'drafting',

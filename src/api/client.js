@@ -89,14 +89,17 @@ export async function apiRequest(path, options = {}) {
 
   if (!response.ok) {
     let errorMessage = `Request failed (${response.status})`;
+    let errorData = null;
     try {
-      const errData = await response.json();
-      if (errData?.error) errorMessage = errData.error;
+      errorData = await response.json();
+      if (errorData?.error) errorMessage = errorData.error;
     } catch {
       // ignore json parse failure
     }
     const err = new Error(errorMessage);
     err.status = response.status;
+    err.code = errorData?.code || '';
+    err.data = errorData;
     throw err;
   }
 

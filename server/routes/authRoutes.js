@@ -2,8 +2,20 @@ const express = require('express');
 const crypto = require('node:crypto');
 const { db, hashPassword, verifyPassword } = require('../db');
 const { createSession, sanitizeUser, requireAuth } = require('../auth');
+const { isDemoModeEnabled } = require('../demoMode');
+const { listMigrationReports } = require('../migrationReport');
 
 const router = express.Router();
+
+router.get('/config', (_req, res) => {
+  res.json({ demoModeEnabled: isDemoModeEnabled() });
+});
+
+router.get('/migration-status', requireAuth, (_req, res) => {
+  // Detailed counts/hashes stay in the local receipt; API consumers receive
+  // status only, avoiding cross-user content metadata disclosure.
+  res.json({ schemaVersion: 1, migrations: listMigrationReports(db) });
+});
 
 router.post('/register', (req, res) => {
   try {
