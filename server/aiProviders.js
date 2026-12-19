@@ -55,7 +55,7 @@ const PROVIDERS = Object.freeze({
     kind: 'openai-compatible',
     endpoint: 'https://api.openai.com/v1/responses',
     modelsEndpoint: 'https://api.openai.com/v1/models',
-    defaultModel: 'gpt-5-mini',
+    defaultModel: 'gpt-6.1-terra',
     supportsVision: true,
     priceType: 'paid',
     description: 'Powers real-time stylus handwriting recognition, writing ideas, text correction, and formatting polish via ChatGPT API.'
@@ -244,10 +244,6 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
       'gemini-3.1-flash-lite'
     ]);
 
-    const effectiveKey = !isPlaceholderKey(apiKey)
-      ? apiKey
-      : (process.env.GEMINI_API_KEY || apiKey);
-
     let lastError = null;
     let successfulModel = model;
 
@@ -259,7 +255,7 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
       try {
         payload = await postJson(url, {
           'Content-Type': 'application/json',
-          'x-goog-api-key': effectiveKey,
+          'x-goog-api-key': apiKey,
           'User-Agent': 'aistudio-build'
         }, {
           systemInstruction: { parts: [{ text: systemInstructions }] },
@@ -282,27 +278,6 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
         if (isTimeout) markModelSlow(currentModel);
         if (isTimeout || err.status === 503 || err.status === 404 || /high demand|temporarily unavailable/i.test(err.message)) {
           continue;
-        }
-        if ((err.status === 400 || err.status === 403) && process.env.GEMINI_API_KEY && effectiveKey !== process.env.GEMINI_API_KEY) {
-          try {
-            payload = await postJson(url, {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': process.env.GEMINI_API_KEY,
-              'User-Agent': 'aistudio-build'
-            }, {
-              systemInstruction: { parts: [{ text: systemInstructions }] },
-              contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-              generationConfig: {
-                maxOutputTokens: usesGemini3 ? Math.max(outputTokens, 1024) : outputTokens,
-                responseMimeType: 'text/plain',
-                ...(usesGemini3 ? { thinkingConfig: { thinkingLevel: 'low' } } : {})
-              }
-            }, timeoutMs);
-            successfulModel = currentModel;
-            break;
-          } catch (retryErr) {
-            lastError = retryErr;
-          }
         }
         throw err;
       }
@@ -327,6 +302,7 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
       model,
       instructions: systemInstructions,
       input: userPrompt,
+      ...(model === PROVIDERS.openai.defaultModel ? { reasoning: { effort: 'low' } } : {}),
       max_output_tokens: outputTokens
     });
   } else {
@@ -385,7 +361,7 @@ async function recognizeHandwritingWithProvider({ providerId, apiKey, model, ima
   const userPrompt = contextLines.join('\n');
 
   if (providerId === 'openai') {
-    const candidateModels = [model, 'gpt-4o-mini']
+    const candidateModels = [model, PROVIDERS.openai.defaultModel]
       .filter((m, idx, arr) => m && arr.indexOf(m) === idx);
     let payload = null;
     let successfulModel = model;
@@ -406,6 +382,7 @@ async function recognizeHandwritingWithProvider({ providerId, apiKey, model, ima
               { type: 'input_image', image_url: imageDataUrl }
             ]
           }],
+          ...(currentModel === PROVIDERS.openai.defaultModel ? { reasoning: { effort: 'none' } } : {}),
           max_output_tokens: 256
         }, 25_000);
         successfulModel = currentModel;
@@ -431,10 +408,6 @@ async function recognizeHandwritingWithProvider({ providerId, apiKey, model, ima
     'gemini-3.1-flash-lite'
   ]);
 
-  const effectiveKey = !isPlaceholderKey(apiKey)
-    ? apiKey
-    : (process.env.GEMINI_API_KEY || apiKey);
-
   let payload = null;
   let successfulModel = model;
   let lastError = null;
@@ -447,7 +420,7 @@ async function recognizeHandwritingWithProvider({ providerId, apiKey, model, ima
     try {
       payload = await postJson(url, {
         'Content-Type': 'application/json',
-        'x-goog-api-key': effectiveKey,
+        'x-goog-api-key': apiKey,
         'User-Agent': 'aistudio-build'
       }, {
         systemInstruction: { parts: [{ text: HANDWRITING_SYSTEM_INSTRUCTIONS }] },

@@ -42,16 +42,17 @@ describe('stylus handwriting recognition and ChatGPT writing desk', () => {
     const result = await recognizeHandwritingWithProvider({
       providerId: 'openai',
       apiKey: 'sk-proj-test-key-1234567890',
-      model: 'gpt-5-mini',
+      model: 'gpt-6.1-terra',
       imageDataUrl: TINY_PNG,
       existingContext: 'Chapter one opens with'
     });
 
     expect(result.text).toBe('Morning sunlight across the harbor.');
-    expect(result.model).toBe('gpt-5-mini');
+    expect(result.model).toBe('gpt-6.1-terra');
     const [url, options] = fetchSpy.mock.calls[0];
     expect(url).toBe('https://api.openai.com/v1/responses');
     const body = JSON.parse(options.body);
+    expect(body.reasoning).toEqual({ effort: 'none' });
     const content = body.input[0].content;
     expect(content[1].type).toBe('input_image');
     expect(content[1].image_url).toBe(TINY_PNG);
@@ -125,7 +126,7 @@ describe('stylus handwriting recognition and ChatGPT writing desk', () => {
     const result = await generateWithProvider({
       providerId: 'openai',
       apiKey: 'sk-proj-test-key-1234567890',
-      model: 'gpt-5-mini',
+      model: 'gpt-6.1-terra',
       prompt: 'Format this paragraph nicely.',
       maxWords: 60,
       responseFormat: 'html'
@@ -159,6 +160,9 @@ describe('stylus handwriting recognition and ChatGPT writing desk', () => {
     expect(markup).toContain('Writing ideas');
     expect(markup).toContain('Make it look good');
     expect(markup).toContain('OpenAI (ChatGPT)');
+    expect(markup).toContain('Auto (try saved providers)');
+    expect(markup).toContain('key saved');
+    expect(markup).not.toContain('· ready');
     expect(markup).toContain('Custom refinement instructions');
     expect(markup).toContain('Ask ChatGPT or AI');
 
