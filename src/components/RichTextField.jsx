@@ -7,6 +7,7 @@ import {
   normalizeRichHtml,
   richHtmlToPlainText
 } from '../utils/richText';
+import { blockStyleToReactStyle } from '../../shared/semanticSchema.mjs';
 
 const FIT_DOT = {
   empty: '#94A3B8',
@@ -45,7 +46,9 @@ export default function RichTextField({
   showWordCount = true,
   rule: ruleProp,
   onOpenAiSettings,
-  emptyInPrint = true
+  emptyInPrint = true,
+  semanticBlock = null,
+  onSemanticChange
 }) {
   const [editorOpen, setEditorOpen] = useState(false);
 
@@ -65,6 +68,11 @@ export default function RichTextField({
   const fit = getFitStatus(wordCount, rule);
   const isEmpty = !plainValue.trim();
   const fieldLabel = aiContext.fieldLabel || rule.label;
+  const resolvedStyle = { ...style, ...blockStyleToReactStyle(semanticBlock?.style) };
+  const semanticClass = [
+    semanticBlock?.style?.dropCap === true ? 'semantic-drop-cap' : '',
+    semanticBlock?.style?.textArt === true ? 'semantic-text-art' : ''
+  ].filter(Boolean).join(' ');
 
   const contextLine = [
     aiContext.bookTitle || aiContext.project?.title,
@@ -73,9 +81,10 @@ export default function RichTextField({
   ].filter(Boolean).join(' · ');
 
   const openEditor = () => { if (!readOnly) setEditorOpen(true); };
-  const handleDone = (nextValue) => {
+  const handleDone = (nextValue, semantic) => {
     setEditorOpen(false);
     onChange?.(nextValue);
+    if (semantic) onSemanticChange?.(semantic);
     // Flush through the page's autosave path (fields previously saved on blur).
     queueMicrotask(() => onBlur?.());
   };
@@ -85,7 +94,7 @@ export default function RichTextField({
     if (isEmpty && emptyInPrint) return null;
     if (isPlain) {
       return (
-        <div aria-label={ariaLabel} className={`rich-preview break-words ${className}`} style={style}>
+        <div aria-label={ariaLabel} className={`rich-preview break-words ${className} ${semanticClass}`} style={resolvedStyle}>
           {plainValue}
         </div>
       );
@@ -93,8 +102,8 @@ export default function RichTextField({
     return (
       <div
         aria-label={ariaLabel}
-        className={`rich-preview break-words ${className}`}
-        style={style}
+        className={`rich-preview break-words ${className} ${semanticClass}`}
+        style={resolvedStyle}
         dangerouslySetInnerHTML={{ __html: normalizeRichHtml(value || '') }}
       />
     );
@@ -111,23 +120,23 @@ export default function RichTextField({
         onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openEditor(); }
         }}
-        className="cursor-text rounded-md outline-none transition focus-visible:ring-2 focus-visible:ring-amber-600/70 hover:bg-black/[0.03] hover:shadow-[inset_0_0_0_1px_rgba(120,84,20,0.35)]"
-      >
+        className={`cursor-text rounded-md outline-none transition focus-visible:ring-2 focus-visible:ring-amber-600/70 hover:bg-black/[0.03] hover:shadow-[inset_0_0_0_1px_rgba(120,84,20,0.35)] ${semanticClass}`}
+        >
         {isEmpty ? (
           <div
             className={`break-words italic opacity-55 ${className}`}
-            style={{ minHeight: `${Math.max(2, Number(rows) || 4) * 1.5}em`, ...style }}
+            style={{ minHeight: `${Math.max(2, Number(rows) || 4) * 1.5}em`, ...resolvedStyle }}
           >
             {placeholder || `Tap Edit to write the ${fieldLabel.toLowerCase()}…`}
           </div>
         ) : isPlain ? (
-          <div className={`rich-preview break-words ${className}`} style={{ minHeight: '1.5em', ...style }}>
+          <div className={`rich-preview break-words ${className} ${semanticClass}`} style={{ minHeight: '1.5em', ...resolvedStyle }}>
             {plainValue}
           </div>
         ) : (
           <div
-            className={`rich-preview break-words ${className}`}
-            style={{ minHeight: `${Math.max(2, Number(rows) || 4) * 1.5}em`, ...style }}
+            className={`rich-preview break-words ${className} ${semanticClass}`}
+            style={{ minHeight: `${Math.max(2, Number(rows) || 4) * 1.5}em`, ...resolvedStyle }}
             dangerouslySetInnerHTML={{ __html: normalizeRichHtml(value || '') }}
           />
         )}
@@ -164,6 +173,7 @@ export default function RichTextField({
           onOpenAiSettings={onOpenAiSettings}
           onCancel={() => setEditorOpen(false)}
           onDone={handleDone}
+          semanticBlock={semanticBlock}
         />
       )}
     </div>

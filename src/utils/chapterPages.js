@@ -4,6 +4,7 @@ import {
   mergeLegacyChapterPatch,
   normalizeLegacyPages
 } from '../../shared/documentModel.mjs';
+import { applyCanonicalSemanticPatch } from '../../shared/semanticFormatting.mjs';
 
 export const MIN_CHAPTER_PAGE_COUNT = 1;
 
@@ -72,6 +73,7 @@ export function buildChapterPagePatch(chapter, pageIndex = 0, updates = {}) {
 
   if (updates.sectionType !== undefined) patch.sectionType = updates.sectionType;
   if (updates.layoutId !== undefined) patch.layoutId = updates.layoutId;
+  if (updates.semanticPatch) patch.semanticPatch = updates.semanticPatch;
   return patch;
 }
 
@@ -164,12 +166,23 @@ export function buildChapterPagesPatch(chapter, pages) {
 /** Add the canonical projection to the same atomic chapter save as legacy data. */
 export function buildCanonicalChapterSavePayload(chapter, patch, { categoryId = null } = {}) {
   if (!chapter || !patch) return patch || {};
-  const nextLegacyChapter = mergeLegacyChapterPatch(chapter, patch);
-  const canonicalData = legacyChapterToCanonical(nextLegacyChapter, {
+  const semanticPatch = patch.semanticPatch || patch.structuredData?.semanticPatch || chapter.semanticPatch || null;
+  const cleanPatch = { ...patch };
+  if (cleanPatch.structuredData?.semanticPatch) {
+    cleanPatch.structuredData = { ...cleanPatch.structuredData };
+    delete cleanPatch.structuredData.semanticPatch;
+  }
+  delete cleanPatch.semanticPatch;
+  const nextLegacyChapter = mergeLegacyChapterPatch(chapter, cleanPatch);
+  let canonicalData = legacyChapterToCanonical(nextLegacyChapter, {
     previousCanonical: chapter.canonicalData || null,
     categoryId
   });
-  return { ...patch, canonicalData };
+  if (semanticPatch) {
+    const pageId = semanticPatch.pageId || patch.pageId || chapter.activePageId || canonicalData.pages?.[0]?.id;
+    canonicalData = applyCanonicalSemanticPatch(canonicalData, { ...semanticPatch, pageId });
+  }
+  return { ...cleanPatch, canonicalData, ...(semanticPatch ? { semanticPatch: { ...semanticPatch, pageId: semanticPatch.pageId || canonicalData.pages?.[0]?.id } } : {}) };
 }
 
 export function getCanonicalChapter(chapter, { categoryId = null } = {}) {

@@ -1,6 +1,10 @@
 import { normalizeRichHtml, richHtmlToPlainText } from './richText.mjs';
 import { deriveLegacyContentHtml } from './legacyContent.mjs';
 import {
+  canonicalPageHasSemanticBlocks,
+  canonicalPageToSemanticHtml
+} from './semanticFormatting.mjs';
+import {
   BLOCK_SCHEMA_VERSION,
   INLINE_SCHEMA_VERSION,
   categoryForSection,
@@ -74,6 +78,22 @@ function legacyFingerprint(value) {
 function canonicalSemanticFingerprint(value) {
   const semantic = cloneJson(value || {});
   delete semantic.compatibility;
+  return fingerprint(semantic);
+}
+
+const FORMAT_ONLY_PROPS = new Set([
+  'semanticFormatVersion', 'assetId', 'src', 'alt', 'caption', 'crop', 'focal', 'rights'
+]);
+
+function canonicalLegacyContentFingerprint(value, { includeStyle = false } = {}) {
+  const semantic = cloneJson(value || {});
+  delete semantic.compatibility;
+  for (const page of semantic.pages || []) {
+    for (const block of page.blocks || []) {
+      if (!includeStyle) delete block.style;
+      for (const key of FORMAT_ONLY_PROPS) delete block.props?.[key];
+    }
+  }
   return fingerprint(semantic);
 }
 
@@ -215,9 +235,10 @@ function marksFromTag(tag, attributes, current) {
   if (tag === 'sup') add('superscript');
   if (tag === 'sub') add('subscript');
   if (tag === 'a') {
-    const href = String(attributes || '').match(/\bhref\s*=\s*["']([^"']+)["']/i)?.[1] || '';
-    marks.push({ type: 'link', href });
+    const href = decodeEntities(String(attributes || '').match(/\bhref\s*=\s*["']([^"']+)["']/i)?.[1] || '');
+    if (href) marks.push({ type: 'link', href });
   }
+  if (tag === 'mark') marks.push({ type: 'highlight', value: '#FFF3B0' });
   const style = String(attributes || '').match(/\bstyle\s*=\s*["']([^"']*)["']/i)?.[1] || '';
   const color = style.match(/(?:^|;)\s*color\s*:\s*([^;]+)/i)?.[1]?.trim();
   const highlight = style.match(/(?:^|;)\s*background-color\s*:\s*([^;]+)/i)?.[1]?.trim();
@@ -227,7 +248,7 @@ function marksFromTag(tag, attributes, current) {
 }
 
 function marksForClosingTag(tag, stack) {
-  const matching = ['strong', 'b', 'em', 'i', 'u', 's', 'strike', 'del', 'sup', 'sub', 'a', 'span'];
+  const matching = ['strong', 'b', 'em', 'i', 'u', 's', 'strike', 'del', 'sup', 'sub', 'a', 'span', 'mark'];
   if (!matching.includes(tag)) return stack;
   // Recompute from the remaining open tags. This intentionally favors safe,
   // readable fallback over trying to reproduce arbitrary nested HTML.
@@ -376,7 +397,8 @@ function makeBlock({ chapter, page, pageIndex, descriptor, value, present, previ
       aliasOf: descriptor.aliasOf || null,
       present: Boolean(present),
       appliedValue: cloneJson(value),
-      private: Boolean(descriptor.private)
+      private: Boolean(descriptor.private),
+      valueType: descriptor.valueType || null
     }
   };
 }
@@ -473,7 +495,52 @@ export function legacyChapterToCanonical(chapter, { previousCanonical = null, ca
     }
   };
   canonical.compatibility.canonicalHash = canonicalSemanticFingerprint(canonical);
+  canonical.compatibility.legacyContentHash = canonicalLegacyContentFingerprint(canonical);
+  canonical.compatibility.legacyRenderHash = canonicalLegacyContentFingerprint(canonical, { includeStyle: true });
   return canonical;
+}
+
+/** Refresh compatibility snapshots without reprojecting authoritative blocks. */
+export function synchronizeCanonicalCompatibility(canonical, legacyChapter) {
+  if (!canonical || !legacyChapter) return canonical;
+  const next = cloneJson(canonical);
+  const source = cloneJson(legacyChapter);
+  delete source.canonicalData;
+  delete source.canonical_data_json;
+  const legacyPages = normalizeLegacyPages(legacyChapter);
+  const rootData = withoutPages(structuredValue(legacyChapter));
+  const categoryId = next.compatibility?.categoryId || categoryForSection(next.sectionType, 'book');
+  next.pages = (next.pages || []).map((page, index) => {
+    const legacyPage = legacyPages.find((item) => item.id === page.id) || legacyPages[index] || {};
+    const ownData = pageStructuredData(legacyPage.structuredData);
+    const pageData = index === 0 ? { ...rootData, ...ownData } : ownData;
+    return {
+      ...page,
+      contentHtml: legacyPage.contentHtml || (index === 0 ? legacyChapter.contentHtml || legacyChapter.content_html || '' : ''),
+      compatibility: {
+        ...(page.compatibility || {}),
+        contentHtml: legacyPage.contentHtml || (index === 0 ? legacyChapter.contentHtml || legacyChapter.content_html || '' : ''),
+        structuredData: cloneJson(pageData),
+        ownStructuredData: cloneJson(ownData),
+        dataHash: fingerprint({ categoryId, data: pageData }),
+        dirty: false,
+        legacyPage: cloneJson(legacyPage)
+      }
+    };
+  });
+  next.compatibility = {
+    ...(next.compatibility || {}),
+    contentHtml: legacyChapter.contentHtml ?? legacyChapter.content_html ?? '',
+    structuredData: cloneJson(rootData),
+    legacyChapter: source,
+    legacyHash: legacyFingerprint(source),
+    categoryId,
+    dirty: false
+  };
+  next.compatibility.canonicalHash = canonicalSemanticFingerprint(next);
+  next.compatibility.legacyContentHash = canonicalLegacyContentFingerprint(next);
+  next.compatibility.legacyRenderHash = canonicalLegacyContentFingerprint(next, { includeStyle: true });
+  return next;
 }
 
 function canonicalPageData(page, fallbackData = {}) {
@@ -497,6 +564,13 @@ function canonicalPageData(page, fallbackData = {}) {
 }
 
 function canonicalPageContentHtml(page, categoryId, fallbackData = {}, fallbackHtml = '') {
+  if (canonicalPageHasSemanticBlocks(page)) {
+    const semanticHtml = canonicalPageToSemanticHtml(page);
+    const legacyData = canonicalPageData(page, fallbackData);
+    // Figures are rendered by the existing placed-image export pipeline so
+    // their crop renditions and asset resolution remain intact.
+    return semanticHtml || deriveLegacyContentHtml(categoryId, legacyData);
+  }
   const data = canonicalPageData(page, fallbackData);
   const dataHash = fingerprint({ categoryId, data });
   if (page.compatibility?.dataHash && dataHash === page.compatibility.dataHash) {
@@ -533,12 +607,17 @@ export function canonicalChapterToLegacy(canonical, baseChapter = null) {
   const base = cloneJson(baseChapter || snapshot);
   const categoryId = canonical.compatibility?.categoryId || categoryForSection(canonical.sectionType, 'book');
   const sourceForComparison = baseChapter || snapshot;
-  // Reuse the byte-for-byte legacy shape only when the complete semantic
-  // canonical object is unchanged. Client-supplied dirty flags are not proof
-  // that blocks are unchanged, so they cannot authorize this fast path.
-  if (canonical.compatibility?.canonicalHash
-    && canonical.compatibility.canonicalHash === canonicalSemanticFingerprint(canonical)
-    && canonical.compatibility?.legacyHash === legacyFingerprint(sourceForComparison)) {
+  // Reuse the byte-for-byte legacy shape when canonical content is unchanged,
+  // or when only presentation/metadata changed and legacy content has a separate
+  // fingerprint. Client-supplied dirty flags never authorize this fast path.
+  const legacyUnchanged = canonical.compatibility?.legacyHash === legacyFingerprint(sourceForComparison);
+  const canonicalUnchanged = canonical.compatibility?.canonicalHash
+    && canonical.compatibility.canonicalHash === canonicalSemanticFingerprint(canonical);
+  const legacyContentUnchanged = canonical.compatibility?.legacyContentHash
+    && canonical.compatibility.legacyContentHash === canonicalLegacyContentFingerprint(canonical);
+  const legacyRenderUnchanged = canonical.compatibility?.legacyRenderHash
+    && canonical.compatibility.legacyRenderHash === canonicalLegacyContentFingerprint(canonical, { includeStyle: true });
+  if (legacyUnchanged && (canonicalUnchanged || (legacyContentUnchanged && legacyRenderUnchanged))) {
     return cloneJson(sourceForComparison);
   }
   const sourcePages = normalizeLegacyPages(snapshot);

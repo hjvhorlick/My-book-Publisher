@@ -70,7 +70,7 @@ router.get('/:projectId/export/:format', requireAuth, async (req, res) => {
     }
     const exportBundle = {
       ...bundle,
-      chapters: bundle.chapters.map(chapterForLegacyExport)
+      chapters: bundle.chapters.map((chapter) => chapterForLegacyExport(chapter, bundle.assets))
     };
 
     const safeSlug = (bundle.project.title || 'manuscript')

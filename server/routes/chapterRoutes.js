@@ -1,12 +1,13 @@
 const express = require('express');
 const crypto = require('node:crypto');
-const { db, sanitizeRichHtmlServer, syncStructuredContentToHtml } = require('../db');
+const { db, sanitizeRichHtmlServer, sanitizeSemanticHtml, syncStructuredContentToHtml } = require('../db');
 const { requireAuth, verifyProjectOwnership } = require('../auth');
 const { formatChapterRow } = require('./projectRoutes');
 const { mergeStructuredData, parseObject, parseObjectDetailed, applyChapterDesignSnapshot, validateChapterDesignSnapshot } = require('../documentContract');
 const { collectChapterContent } = require('../documentTraversal');
 const { insertChapterVersion, createInitialChapterVersion, formatChapterVersion, withTransaction } = require('../versioning');
 const {
+  model,
   canonicalFromRow,
   deriveFromCanonical,
   canonicalForChapter,
@@ -16,6 +17,8 @@ const {
 } = require('../canonicalDocument');
 
 const router = express.Router({ mergeParams: true });
+const modelSynchronizeCanonical = model.synchronizeCanonicalCompatibility;
+const { canonicalPageHasSemanticBlocks } = require('../../shared/semanticFormatting.mjs');
 
 function defaultStructuredDataForSection(sectionType, title) {
   if (sectionType === 'recipe') {
@@ -416,21 +419,22 @@ router.put('/:chapterId', requireAuth, (req, res) => {
         ? mergeStructuredData(currentStructured, structuredData)
         : currentStructured;
 
-    let nextHtml = sanitizeRichHtmlServer(derivedCanonical
-      ? String(derivedCanonical.contentHtml ?? cur.content_html ?? '')
-      : contentHtml !== undefined ? String(contentHtml) : cur.content_html);
+    let nextHtml = derivedCanonical
+      ? sanitizeSemanticHtml(String(derivedCanonical.contentHtml ?? cur.content_html ?? ''))
+      : sanitizeRichHtmlServer(contentHtml !== undefined ? String(contentHtml) : cur.content_html);
     if (Array.isArray(mergedStructured.pages)) {
       mergedStructured.pages = mergedStructured.pages.map((page) => (
         page && typeof page === 'object' && !Array.isArray(page)
           ? {
               ...page,
-              ...(page.contentHtml !== undefined ? { contentHtml: sanitizeRichHtmlServer(String(page.contentHtml || '')) } : {}),
+              ...(page.contentHtml !== undefined ? { contentHtml: derivedCanonical ? sanitizeSemanticHtml(String(page.contentHtml || '')) : sanitizeRichHtmlServer(String(page.contentHtml || '')) } : {}),
               ...(page.subtitle !== undefined ? { subtitle: sanitizeRichHtmlServer(String(page.subtitle || '')) } : {})
             }
           : page
       ));
     }
-    if (nextSectionType === 'recipe' && (structuredData || derivedCanonical)) {
+    const derivedHasSemantics = Boolean(derivedCanonical && (canonicalData.pages || []).some(canonicalPageHasSemanticBlocks));
+    if (nextSectionType === 'recipe' && (structuredData || derivedCanonical) && !derivedHasSemantics) {
       nextHtml = syncStructuredContentToHtml('recipe', mergedStructured, nextHtml);
     }
 
@@ -470,10 +474,9 @@ router.put('/:chapterId', requireAuth, (req, res) => {
       updated_at: now
     };
     nextRow.word_count = collectChapterContent(nextRow).wordCount;
-    const canonicalToStore = canonicalForChapter(
-      chapterFromRow(nextRow),
-      derivedCanonical ? canonicalData : storedCanonical
-    );
+    const canonicalToStore = derivedCanonical
+      ? modelSynchronizeCanonical(canonicalData, chapterFromRow(nextRow))
+      : canonicalForChapter(chapterFromRow(nextRow), storedCanonical);
     nextRow.canonical_data_json = serializeCanonical(canonicalToStore);
 
     const updated = withTransaction(() => {

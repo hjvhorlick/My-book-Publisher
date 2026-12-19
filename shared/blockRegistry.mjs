@@ -1,3 +1,9 @@
+import {
+  normalizeTable,
+  sanitizeLinkHref,
+  validateBlockStyle,
+  validateTable
+} from './semanticSchema.mjs';
 
 /**
  * The Phase 2 block registry is deliberately small and descriptive. Existing
@@ -55,7 +61,8 @@ export const BLOCK_REGISTRY = Object.freeze({
       { key: 'assetId', label: 'Asset', input: 'asset' },
       { key: 'alt', label: 'Alternative text', input: 'text' },
       { key: 'caption', label: 'Caption', input: 'richText' },
-      { key: 'crop', label: 'Crop and focal point', input: 'crop' }
+      { key: 'crop', label: 'Crop and focal point', input: 'crop' },
+      { key: 'rights', label: 'Rights and attribution', input: 'rights' }
     ],
     capabilities: capabilities({ epub: true, docx: true, pdf: true })
   }),
@@ -66,7 +73,7 @@ export const BLOCK_REGISTRY = Object.freeze({
       { key: 'rows', label: 'Rows', input: 'table' },
       { key: 'summary', label: 'Accessible summary', input: 'text' }
     ],
-    capabilities: capabilities({ docx: true, pdf: false, epub: true })
+    capabilities: capabilities({ docx: true, pdf: true, epub: true })
   }),
   callout: definition('Callout', 'callout', { title: '', text: '', tone: 'note' }, {
     inspectorSchema: [
@@ -220,7 +227,15 @@ export function validateInlineNode(inline, path = '$.children[]') {
   if (inline.marks !== undefined && !Array.isArray(inline.marks)) errors.push(`${path}.marks must be an array.`);
   for (const mark of inline.marks || []) {
     const name = typeof mark === 'string' ? mark : mark?.type;
-    if (!INLINE_MARKS.includes(name)) warnings.push(`${path}.marks preserves unsupported mark ${String(name)}.`);
+    if (!INLINE_MARKS.includes(name)) {
+      warnings.push(`${path}.marks preserves unsupported mark ${String(name)}.`);
+      continue;
+    }
+    if (name === 'link') {
+      if (typeof mark === 'string' || !sanitizeLinkHref(mark?.href)) {
+        errors.push(`${path}.marks link requires a safe HTTP, HTTPS, email, relative, or fragment href.`);
+      }
+    }
   }
   return { errors, warnings };
 }
@@ -244,6 +259,23 @@ export function validateBlock(block, path = '$.blocks[]') {
   }
   if (block.style !== undefined && (!block.style || typeof block.style !== 'object' || Array.isArray(block.style))) {
     errors.push(`${path}.style must be an object.`);
+  } else {
+    const styleResult = validateBlockStyle(block.style, `${path}.style`);
+    errors.push(...styleResult.errors);
+    warnings.push(...styleResult.warnings);
+  }
+  if (block.type === 'table' && block.props?.semanticFormatVersion) {
+    const tableResult = validateTable(block.props.value || normalizeTable(block.props), `${path}.props`);
+    errors.push(...tableResult.errors);
+    warnings.push(...tableResult.warnings);
+  }
+  if (block.type === 'figure' && block.props?.semanticFormatVersion) {
+    const figures = Array.isArray(block.props.value) ? block.props.value : [block.props.value || block.props];
+    figures.forEach((figure, index) => {
+      const src = typeof figure === 'string' ? figure : figure?.src || figure?.imageUrl || block.props.src;
+      const alt = typeof figure === 'object' ? figure?.alt || figure?.altText || block.props.alt : block.props.alt;
+      if (src && !String(alt || '').trim()) warnings.push(`${path}.props figure ${index + 1} needs alternative text for accessible export.`);
+    });
   }
   if (block.assetRefs !== undefined && !Array.isArray(block.assetRefs)) errors.push(`${path}.assetRefs must be an array.`);
   if (block.children !== undefined && !Array.isArray(block.children)) {

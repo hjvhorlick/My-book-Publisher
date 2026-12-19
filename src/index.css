@@ -65,6 +65,29 @@ body {
 }
 .document-editor-surface { color: #292524; caret-color: #92400E; }
 
+/* Semantic drop caps style the original accessible text; no image or
+   duplicated screen-reader-hidden replacement is introduced. */
+.semantic-drop-cap::first-letter,
+.semantic-drop-cap > p:first-child::first-letter {
+  float: left;
+  font-size: 3.2em;
+  line-height: 0.82;
+  padding: 0.08em 0.12em 0 0;
+  font-weight: 700;
+  color: #92400E;
+}
+.semantic-text-art {
+  font-weight: 800;
+  text-transform: uppercase;
+  color: #92400E;
+}
+@supports (-webkit-text-stroke: 1px #000) {
+  .semantic-text-art {
+    color: transparent;
+    -webkit-text-stroke: 1px #92400E;
+  }
+}
+
 /* Image loading shimmer: frames look finished while a photo downloads,
    then the complete picture fades in (see BookImage). */
 @keyframes fq-img-shimmer {

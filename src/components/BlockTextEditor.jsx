@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  AlignCenter, AlignLeft, AlignRight, Bold, Eraser, Italic, List, ListOrdered,
-  LoaderCircle, Redo2, Scissors, Sparkles, SpellCheck, Strikethrough, Underline,
-  Undo2, WandSparkles, X
+  AlignCenter, AlignLeft, AlignRight, Bold, Eraser, Highlighter, Italic, Link, List, ListOrdered,
+  LoaderCircle, Redo2, Scissors, Sparkles, SpellCheck, Strikethrough, Subscript, Superscript, Underline,
+  Undo2, Unlink, WandSparkles, X
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { buildAiFieldPrompt } from '../data/aiPromptCatalog';
@@ -12,6 +12,10 @@ import {
   countRichTextWords, getRichTextStats, normalizeRichHtml, plainTextToRichHtml,
   richHtmlToPlainText, sanitizeRichHtml, trimPlainTextToWordLimit, trimRichHtmlToWordLimit
 } from '../utils/richText';
+import { executeRichTextCommand, saveEditorSelection } from '../utils/richTextCommands';
+import { normalizeBlockStyle, sanitizeLinkHref } from '../../shared/semanticSchema.mjs';
+import BlockStyleInspector from './BlockStyleInspector';
+import FormatCapabilityMatrix from './FormatCapabilityMatrix';
 
 const TEXT_COLORS = ['#1E293B', '#7C2D12', '#B45309', '#14532D', '#1D4ED8', '#6D28D9', '#9D174D', '#57534E'];
 
@@ -46,7 +50,8 @@ export default function BlockTextEditor({
   aiContext = {},
   onOpenAiSettings,
   onCancel,
-  onDone
+  onDone,
+  semanticBlock = null
 }) {
   const safeRule = rule || {
     label: fieldLabel, formatLabel: 'Page text', guidance: '',
@@ -65,6 +70,10 @@ export default function BlockTextEditor({
   const [aiBusy, setAiBusy] = useState('');
   const [aiError, setAiError] = useState('');
   const [aiResult, setAiResult] = useState(null);
+  const [linkDraft, setLinkDraft] = useState('');
+  const [showLinkInput, setShowLinkInput] = useState(false);
+  const [styleDraft, setStyleDraft] = useState(() => normalizeBlockStyle(semanticBlock?.style));
+  const [styleTouched, setStyleTouched] = useState(false);
   const editorRef = useRef(null);
   const selectionRef = useRef(null);
   const initialHtmlRef = useRef(isPlain ? '' : normalizeRichHtml(value || ''));
@@ -111,23 +120,27 @@ export default function BlockTextEditor({
   };
 
   const saveSelection = () => {
-    const selection = window.getSelection?.();
-    if (selection?.rangeCount && editorRef.current?.contains(selection.anchorNode)) {
-      selectionRef.current = selection.getRangeAt(0).cloneRange();
-    }
+    const range = saveEditorSelection(editorRef.current);
+    if (range) selectionRef.current = range;
   };
 
   const applyCommand = (command, argument = null) => {
-    if (!editorRef.current) return;
-    editorRef.current.focus();
-    if (selectionRef.current) {
-      const selection = window.getSelection?.();
-      selection?.removeAllRanges();
-      selection?.addRange(selectionRef.current);
-    }
-    if (command === 'foreColor') document.execCommand('styleWithCSS', false, true);
-    document.execCommand(command, false, argument);
+    const result = executeRichTextCommand(editorRef.current, command, argument, selectionRef.current);
     refreshStats();
+    return result;
+  };
+
+  const applyLink = (event) => {
+    event?.preventDefault();
+    const href = sanitizeLinkHref(linkDraft);
+    if (!href) {
+      setNotice('Enter a valid HTTP, HTTPS, email, relative, or same-page link.');
+      return;
+    }
+    applyCommand('createLink', href);
+    setLinkDraft('');
+    setShowLinkInput(false);
+    setNotice('Link added. Its destination is preserved in supported exports.');
   };
 
   const handlePaste = (event) => {
@@ -145,7 +158,7 @@ export default function BlockTextEditor({
         : `This space is already full (maximum ${safeRule.maxWords} words), so nothing was pasted.`);
     }
     if (insertion) {
-      document.execCommand('insertHTML', false, insertion);
+      applyCommand('insertHTML', insertion);
       refreshStats();
     }
   };
@@ -173,14 +186,20 @@ export default function BlockTextEditor({
 
   const handleDone = () => {
     if (!canDone) return;
+    const semantic = styleTouched ? { style: styleDraft } : undefined;
     if (isPlain) {
       const cleaned = safeRule.singleLine
         ? plainDraft.replace(/\s+/g, ' ').trim()
         : plainDraft.trim();
-      onDone?.(cleaned);
+      onDone?.(cleaned, semantic);
     } else {
-      onDone?.(readRichDraft());
+      onDone?.(readRichDraft(), semantic);
     }
+  };
+
+  const updateStyle = (nextStyle) => {
+    setStyleTouched(true);
+    setStyleDraft(nextStyle);
   };
 
   const runAi = async (action) => {
@@ -355,6 +374,11 @@ export default function BlockTextEditor({
               {tools.basic && toolButton('Italic', Italic, () => applyCommand('italic'))}
               {tools.basic && toolButton('Underline', Underline, () => applyCommand('underline'))}
               {tools.basic && toolButton('Strikethrough', Strikethrough, () => applyCommand('strikeThrough'))}
+              {tools.basic && toolButton('Superscript', Superscript, () => applyCommand('superscript'))}
+              {tools.basic && toolButton('Subscript', Subscript, () => applyCommand('subscript'))}
+              {tools.basic && toolButton('Highlight', Highlighter, () => applyCommand('hiliteColor', '#FFF3B0'))}
+              {tools.basic && toolButton('Add link', Link, () => setShowLinkInput((visible) => !visible))}
+              {tools.basic && toolButton('Remove link', Unlink, () => applyCommand('unlink'))}
               {tools.lists && <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-stone-300 dark:bg-stone-600" />}
               {tools.lists && toolButton('Bullet list', List, () => applyCommand('insertUnorderedList'))}
               {tools.lists && toolButton('Numbered list', ListOrdered, () => applyCommand('insertOrderedList'))}
@@ -392,6 +416,35 @@ export default function BlockTextEditor({
               <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-stone-300 dark:bg-stone-600" />
               {toolButton('Clear formatting', Eraser, () => { applyCommand('removeFormat'); applyCommand('formatBlock', 'P'); })}
             </div>
+          )}
+
+          {!isPlain && showLinkInput && (
+            <form onSubmit={applyLink} className="flex flex-wrap items-end gap-2 rounded-2xl border border-stone-300 bg-white p-3 dark:border-stone-600 dark:bg-stone-900" aria-label="Link destination">
+              <label className="min-w-52 flex-1 text-xs font-bold text-stone-700 dark:text-stone-200">
+                Link URL or email
+                <input
+                  type="text"
+                  inputMode="url"
+                  autoFocus
+                  value={linkDraft}
+                  onChange={(event) => setLinkDraft(event.target.value)}
+                  placeholder="https://example.com or #section"
+                  className="mt-1 min-h-10 w-full rounded-lg border border-stone-300 bg-white px-3 text-sm font-normal dark:border-stone-600 dark:bg-stone-800"
+                />
+              </label>
+              <button type="submit" className="min-h-10 rounded-lg bg-amber-800 px-4 text-xs font-bold text-white">Apply link</button>
+              <button type="button" onClick={() => setShowLinkInput(false)} className="min-h-10 rounded-lg px-3 text-xs font-bold text-stone-600 dark:text-stone-300">Cancel</button>
+            </form>
+          )}
+
+          {semanticBlock && (
+            <>
+              <BlockStyleInspector value={styleDraft} onChange={updateStyle} idPrefix={`block-style-${semanticBlock.id}`} />
+              <FormatCapabilityMatrix
+                block={{ ...semanticBlock, style: styleDraft }}
+                inlineHtml={isPlain ? plainTextToRichHtml(plainDraft) : readRichDraft()}
+              />
+            </>
           )}
 
           {/* The paper */}
