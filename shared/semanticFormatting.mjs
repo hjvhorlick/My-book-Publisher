@@ -1,11 +1,13 @@
 import { getBlockDefinition } from './blockRegistry.mjs';
-import { normalizeRichHtml, richHtmlToPlainText } from './richText.mjs';
+import { normalizeRichHtml, richHtmlToInlineFragment, richHtmlToPlainText } from './richText.mjs';
 import { htmlToInlineNodes, textValueForInline } from './inlineModel.mjs';
 import {
   BLOCK_STYLE_FIELDS,
   SEMANTIC_FORMAT_VERSION,
   blockStyleToCss,
   cloneSemanticJson,
+  getTextLookPreset,
+  getTextLookTag,
   hasApprovedBlockStyle,
   isStandalonePublicationHref,
   normalizeBlockStyle,
@@ -359,6 +361,10 @@ export function getBlockFormatCapabilities(block, inlineHtml = '') {
         notes.push('Screen applies the callout tone class; color, contrast, and template appearance require manual review.');
       }
     }
+    const textLook = getTextLookPreset(block?.style?.textLook);
+    if (textLook) {
+      notes.push(`${textLook.label} look uses ${textLook.fontFamily} at ${textLook.fontSizePt}pt. ${format === 'docx' || format === 'pdf' ? 'Reader font substitution and final pagination require manual review.' : 'Final appearance remains renderer/template dependent.'}`);
+    }
     if (block?.type === 'heading') {
       const level = Math.max(1, Math.min(4, Number(block?.props?.level) || 2));
       if (['docx', 'pdf'].includes(format) && ((format === 'docx' && [1, 4].includes(level)) || (format === 'pdf' && level !== 2))) {
@@ -465,10 +471,7 @@ function stringifyValue(value) {
 }
 
 function inlineFragment(value) {
-  return normalizeRichHtml(stringifyValue(value))
-    .replace(/<(p|div|h[1-4]|blockquote)\b[^>]*>/gi, '')
-    .replace(/<\/(p|div|h[1-4]|blockquote)>/gi, '<br />')
-    .replace(/(<br\s*\/>\s*)+$/i, '');
+  return richHtmlToInlineFragment(stringifyValue(value));
 }
 
 function semanticListItems(value) {
@@ -491,13 +494,15 @@ function semanticAttributes(block, includeMeta = true) {
   const tone = block.type === 'callout' && ['note', 'tip', 'warning'].includes(block.props?.tone)
     ? `callout-tone-${block.props.tone}`
     : '';
+  const look = getTextLookPreset(style.textLook);
   const semanticClasses = [
     style.dropCap === true ? 'semantic-drop-cap' : '',
     style.textArt === true ? 'semantic-text-art' : '',
+    look ? `text-look-${look.id}` : '',
     tone
   ].filter(Boolean).join(' ');
   const meta = includeMeta
-    ? ` data-block-id="${escapeHtml(block.id)}" data-block-field="${escapeHtml(blockField(block))}"${style.keepWithNext === true ? ' data-keep-with-next="true"' : ''}${semanticClasses ? ` class="${semanticClasses}"` : ''}`
+    ? ` data-block-id="${escapeHtml(block.id)}" data-block-field="${escapeHtml(blockField(block))}"${look ? ` data-text-look="${look.id}"` : ''}${style.keepWithNext === true ? ' data-keep-with-next="true"' : ''}${semanticClasses ? ` class="${semanticClasses}"` : ''}`
     : '';
   return { meta, css };
 }
@@ -513,6 +518,12 @@ function openingTag(tag, block, includeMeta) {
 
 function renderTextBlock(block, defaultTag = 'p') {
   const value = block.props?.value ?? block.props?.text ?? block.props?.items ?? '';
+  const look = getTextLookPreset(block.style?.textLook);
+  if (look && look.id !== 'body') {
+    const tag = getTextLookTag(look.id, defaultTag);
+    const { meta, css } = semanticAttributes(block);
+    return `<${tag}${meta}${css ? ` style="${escapeHtml(css)}"` : ''}>${inlineFragment(value)}</${tag}>`;
+  }
   const sanitized = normalizeRichHtml(stringifyValue(value));
   if (!/<(p|div|h[1-4]|blockquote|ul|ol)\b/i.test(sanitized)) {
     const { meta, css } = semanticAttributes(block);
@@ -546,7 +557,10 @@ export function canonicalBlocksToSemanticHtml(blocks = []) {
     if (!hasBlockContent(block)) return '';
     if (block.type === 'table') return renderTable(block);
     if (block.type === 'heading') {
-      const level = Math.max(1, Math.min(4, Number(block.props?.level) || 2));
+      const lookTag = getTextLookTag(block.style?.textLook, '');
+      const level = /^h[1-4]$/.test(lookTag)
+        ? Number(lookTag.slice(1))
+        : Math.max(1, Math.min(4, Number(block.props?.level) || 2));
       const { meta, css } = semanticAttributes(block);
       return `<h${level}${meta}${css ? ` style="${escapeHtml(css)}"` : ''}>${inlineFragment(block.props?.value ?? block.props?.text)}</h${level}>`;
     }

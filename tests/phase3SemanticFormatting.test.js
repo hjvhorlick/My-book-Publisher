@@ -451,6 +451,57 @@ describe('Phase 3 browser payload and chapter API round-trip', () => {
     expect(afterInvalidChapter.canonicalData.pages[0].blocks.find((item) => item.id === block.id).props.value).toBe(directValue);
   }, 30000);
 
+  it('saves and reopens a named text look through the chapter API', async () => {
+    const { createApp } = require('../server/index');
+    const app = createApp();
+    const registration = await request(app).post('/api/auth/register').send({
+      email: 'text-look-api@example.com', password: 'StrongPassword123!', name: 'Text Look Author'
+    });
+    const auth = { Authorization: `Bearer ${registration.body.token}` };
+    const created = await request(app).post('/api/projects').set(auth).send({
+      title: 'Text look API fixture', templateId: 'blank-manuscript', publicationType: 'book', bookType: 'book',
+      customChapters: [{
+        stageKey: 'chapter-1', title: 'API text look chapter', sectionType: 'chapter', layoutId: 'longform-chapter',
+        contentHtml: '<p>Readable words</p>',
+        structuredData: { pages: [{ id: 'page-text-look', contentHtml: '<p>Readable words</p>', structuredData: { chapterText: '<p>Readable words</p>', pageStructure: 0 } }] }
+      }]
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const projectId = created.body.project.id;
+    const chapterId = created.body.chapters[0].id;
+    const detail = await request(app).get(`/api/projects/${projectId}`).set(auth);
+    const chapter = detail.body.chapters.find((item) => item.id === chapterId);
+    const canonical = chapter.canonicalData || legacyChapterToCanonical(chapter, { categoryId: 'book' });
+    const page = canonical.pages[0];
+    const block = page.blocks.find((item) => item.props.field === 'chapterText');
+    const semanticPatch = { pageId: page.id, blocks: [{ id: block.id, style: { textLook: 'heading' } }] };
+    const patch = buildChapterPagePatch(chapter, 0, { semanticPatch });
+    const payload = buildCanonicalChapterSavePayload(chapter, patch, { categoryId: 'book' });
+    const saved = await request(app).put(`/api/projects/${projectId}/chapters/${chapterId}`).set(auth).send({ ...payload, expectedVersion: chapter.version });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.chapter.contentHtml).toContain('<h2');
+    expect(saved.body.chapter.contentHtml).toContain('data-text-look="heading"');
+    expect(saved.body.chapter.contentHtml).toContain('font-size:24pt');
+    expect(saved.body.chapter.canonicalData.pages[0].blocks.find((item) => item.id === block.id).style).toMatchObject({ textLook: 'heading' });
+
+    const reopened = await request(app).get(`/api/projects/${projectId}`).set(auth);
+    const reopenedChapter = reopened.body.chapters.find((item) => item.id === chapterId);
+    expect(reopenedChapter.canonicalData.pages[0].blocks.find((item) => item.id === block.id).style).toMatchObject({ textLook: 'heading' });
+
+    const epub = await request(app).get(`/api/publishing/${projectId}/export/epub`).set(auth).buffer(true).parse((response, callback) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => callback(null, Buffer.concat(chunks)));
+    });
+    expect(epub.status, epub.body?.toString?.()).toBe(200);
+    const zip = await JSZip.loadAsync(epub.body);
+    const xhtml = await zip.file('OEBPS/chapter-1.xhtml').async('string');
+    expect(xhtml).toContain('<h2');
+    expect(xhtml).toContain('data-text-look="heading"');
+    expect(xhtml).toContain('font-family:Arial');
+    expect(xhtml).toContain('font-size:24pt');
+  }, 30000);
+
   it('persists a photo figure with crop, source/rendition assets, alt, caption, and rights', async () => {
     const { createApp } = require('../server/index');
     const app = createApp();

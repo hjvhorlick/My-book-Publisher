@@ -1,6 +1,7 @@
-import React, { useEffect, useRef } from 'react';
+import React from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Eye, PencilLine, X } from 'lucide-react';
+import useDialogFocus from '../utils/useDialogFocus';
 
 /**
  * A calm, read-only look at the page being written — opened from the
@@ -18,20 +19,7 @@ export default function PagePreviewModal({
   onSave,
   children
 }) {
-  const closeButtonRef = useRef(null);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    closeButtonRef.current?.focus();
-    const onKey = (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose?.();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  const dialogRef = useDialogFocus(open, onClose);
 
   if (!open) return null;
 
@@ -43,6 +31,8 @@ export default function PagePreviewModal({
     >
       <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm" />
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="page-preview-title"
@@ -66,7 +56,7 @@ export default function PagePreviewModal({
             </p>
           </div>
           <button
-            ref={closeButtonRef}
+            data-autofocus
             type="button"
             onClick={onClose}
             aria-label="Close page preview"

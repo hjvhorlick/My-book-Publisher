@@ -5,9 +5,14 @@ import { getFitStatus, getTextSlotRule } from '../data/slotRules';
 import {
   countRichTextWords,
   normalizeRichHtml,
+  richHtmlToInlineFragment,
   richHtmlToPlainText
 } from '../utils/richText';
-import { blockStyleToReactStyle } from '../../shared/semanticSchema.mjs';
+import {
+  blockStyleToReactStyle,
+  getTextLookPreset,
+  getTextLookTag
+} from '../../shared/semanticSchema.mjs';
 
 const FIT_DOT = {
   empty: '#94A3B8',
@@ -75,10 +80,14 @@ export default function RichTextField({
   const fit = getFitStatus(wordCount, rule);
   const isEmpty = !plainValue.trim();
   const fieldLabel = aiContext.fieldLabel || rule.label;
+  const look = getTextLookPreset(semanticBlock?.style?.textLook);
+  const SemanticTag = look ? getTextLookTag(look.id, 'div') : 'div';
+  const semanticAttributes = look ? { 'data-text-look': look.id } : {};
   const resolvedStyle = { ...style, ...blockStyleToReactStyle(semanticBlock?.style) };
   const semanticClass = [
     semanticBlock?.style?.dropCap === true ? 'semantic-drop-cap' : '',
     semanticBlock?.style?.textArt === true ? 'semantic-text-art' : '',
+    look ? `text-look-${look.id}` : '',
     semanticBlock?.type === 'callout' && ['note', 'tip', 'warning'].includes(semanticBlock?.props?.tone)
       ? `callout-tone-${semanticBlock.props.tone}`
       : ''
@@ -89,6 +98,7 @@ export default function RichTextField({
     : null;
   const calloutTitle = semanticBlock?.type === 'callout' ? String(semanticBlock?.props?.title || '').trim() : '';
   const richValueWithSemantics = `${calloutTitle ? `<strong class="callout-title block">${escapeHtml(calloutTitle)}</strong>` : ''}${normalizeRichHtml(value || '')}${attribution ? `<br /><span class="quote-attribution">— ${escapeHtml(attribution)}</span>` : ''}`;
+  const richValueForTag = look ? richHtmlToInlineFragment(richValueWithSemantics) : richValueWithSemantics;
   const semanticPrefixNode = calloutTitle ? <strong className="callout-title block">{calloutTitle}</strong> : null;
 
   const contextLine = [
@@ -111,17 +121,18 @@ export default function RichTextField({
     if (isEmpty && emptyInPrint && !attribution && !calloutTitle) return null;
     if (isPlain) {
       return (
-        <div aria-label={ariaLabel} className={`rich-preview break-words ${className} ${semanticClass}`} style={resolvedStyle}>
+        <SemanticTag aria-label={ariaLabel} {...semanticAttributes} className={`rich-preview break-words ${className} ${semanticClass}`} style={resolvedStyle}>
           {semanticPrefixNode}{plainValue}{attributionNode}
-        </div>
+        </SemanticTag>
       );
     }
     return (
-      <div
+      <SemanticTag
         aria-label={ariaLabel}
+        {...semanticAttributes}
         className={`rich-preview break-words ${className} ${semanticClass}`}
         style={resolvedStyle}
-        dangerouslySetInnerHTML={{ __html: richValueWithSemantics }}
+        dangerouslySetInnerHTML={{ __html: richValueForTag }}
       />
     );
   }
@@ -147,14 +158,15 @@ export default function RichTextField({
             {semanticPrefixNode}{placeholder || `Tap Edit to write the ${fieldLabel.toLowerCase()}…`}{attributionNode}
           </div>
         ) : isPlain ? (
-          <div className={`rich-preview break-words ${className} ${semanticClass}`} style={{ minHeight: '1.5em', ...resolvedStyle }}>
+          <SemanticTag {...semanticAttributes} className={`rich-preview break-words ${className} ${semanticClass}`} style={{ minHeight: '1.5em', ...resolvedStyle }}>
             {semanticPrefixNode}{plainValue}{attributionNode}
-          </div>
+          </SemanticTag>
         ) : (
-          <div
+          <SemanticTag
+            {...semanticAttributes}
             className={`rich-preview break-words ${className} ${semanticClass}`}
             style={{ minHeight: `${Math.max(2, Number(rows) || 4) * 1.5}em`, ...resolvedStyle }}
-            dangerouslySetInnerHTML={{ __html: richValueWithSemantics }}
+            dangerouslySetInnerHTML={{ __html: richValueForTag }}
           />
         )}
       </div>

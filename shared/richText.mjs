@@ -36,7 +36,7 @@ function sanitizeStyle(styleText) {
       accepted.push(`text-align:${value.toLowerCase()}`);
     } else if (property === 'color' && /^(#[0-9a-f]{3,8}|rgba?\([0-9.,%\s]+\))$/i.test(value)) {
       accepted.push(`color:${value}`);
-    } else if (property === 'font-weight' && /^(bold|[1-9]00)$/i.test(value)) {
+    } else if (property === 'font-weight' && /^(normal|bold|[1-9]00)$/i.test(value)) {
       accepted.push(`font-weight:${value}`);
     } else if (property === 'font-style' && /^(italic|normal)$/i.test(value)) {
       accepted.push(`font-style:${value}`);
@@ -93,7 +93,14 @@ function sanitizeSemanticStyle(value = '') {
     if (colon < 0) continue;
     const property = declaration.slice(0, colon).trim().toLowerCase();
     const cssValue = declaration.slice(colon + 1).trim();
-    if (['margin-top', 'margin-bottom', 'padding-left', 'text-indent'].includes(property)
+    if (property === 'font-family'
+      && cssValue.length <= 160
+      && /^[a-z0-9 ,.'"-]+$/i.test(cssValue)
+      && !/url|expression/i.test(cssValue)) accepted.push(`${property}:${cssValue}`);
+    else if (property === 'font-size' && /pt$/i.test(cssValue)) {
+      const points = Number(cssValue.replace(/pt$/i, ''));
+      if (Number.isFinite(points) && points >= 6 && points <= 72) accepted.push(`${property}:${points}pt`);
+    } else if (['margin-top', 'margin-bottom', 'padding-left', 'text-indent'].includes(property)
       && /^-?\d+(?:\.\d+)?pt$/i.test(cssValue)) accepted.push(`${property}:${cssValue}`);
     else if (property === 'line-height' && /^(?:1(?:\.\d+)?|2(?:\.\d+)?|3)$/.test(cssValue)) accepted.push(`line-height:${cssValue}`);
     else if (['break-after', 'page-break-after'].includes(property) && /^(avoid|auto)$/i.test(cssValue)) accepted.push(`${property}:${cssValue.toLowerCase()}`);
@@ -145,12 +152,12 @@ export function sanitizeSemanticHtml(value = '', { linkPolicy = 'web' } = {}) {
     const output = [`<${name}`];
     if (safeHref) output.push(` href="${escapeHtml(safeHref)}"`);
     if (safeSrc) output.push(` src="${escapeHtml(safeSrc)}"`);
-    for (const attribute of ['alt', 'title', 'scope', 'colspan', 'rowspan', 'id', 'class', 'role', 'aria-describedby', 'data-block-id', 'data-block-field', 'data-block-type', 'data-asset-id', 'data-keep-with-next']) {
+    for (const attribute of ['alt', 'title', 'scope', 'colspan', 'rowspan', 'id', 'class', 'role', 'aria-describedby', 'data-block-id', 'data-block-field', 'data-block-type', 'data-asset-id', 'data-keep-with-next', 'data-text-look']) {
       const attributeValue = readAttribute(attribute);
       if (!attributeValue) continue;
       if (['colspan', 'rowspan'].includes(attribute) && !/^\d{1,2}$/.test(attributeValue)) continue;
       if (attribute === 'scope' && !/^(row|col|rowgroup|colgroup)$/i.test(attributeValue)) continue;
-      if (['id', 'class', 'role', 'aria-describedby', 'data-block-id', 'data-block-field', 'data-block-type', 'data-asset-id', 'data-keep-with-next'].includes(attribute)
+      if (['id', 'class', 'role', 'aria-describedby', 'data-block-id', 'data-block-field', 'data-block-type', 'data-asset-id', 'data-keep-with-next', 'data-text-look'].includes(attribute)
         && !/^[a-zA-Z0-9_ :.-]+$/.test(attributeValue)) continue;
       output.push(` ${attribute}="${escapeHtml(attributeValue)}"`);
     }
@@ -177,6 +184,14 @@ export function normalizeRichHtml(value = '') {
     return sanitizeRichHtml(input);
   }
   return plainTextToRichHtml(input);
+}
+
+/** Convert block-rich editor HTML to safe inline content for a semantic wrapper. */
+export function richHtmlToInlineFragment(value = '') {
+  return normalizeRichHtml(String(value ?? ''))
+    .replace(/<(p|div|h[1-4]|blockquote)\b[^>]*>/gi, '')
+    .replace(/<\/(p|div|h[1-4]|blockquote)>/gi, '<br />')
+    .replace(/(<br\s*\/>\s*)+$/i, '');
 }
 
 export function richHtmlToPlainText(value = '') {
