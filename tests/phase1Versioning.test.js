@@ -3,6 +3,7 @@ import request from 'supertest';
 import path from 'node:path';
 import fs from 'node:fs';
 import JSZip from 'jszip';
+import { finalizeBookForExport } from './helpers/finalizeBookForExport.js';
 
 const testDbPath = path.join(process.cwd(), 'data', `phase1-versioning-${Date.now()}.db`);
 const previousDemoMode = process.env.FOLIO_QUILL_DEMO_MODE;
@@ -227,6 +228,7 @@ describe('Phase 1 structured saves, revisions, traversal, and design restore', (
       .set(auth(token));
     expect(history.body.versions.some((version) => version.label.startsWith('Before restore from v'))).toBe(true);
 
+    await finalizeBookForExport(app, token, projectId);
     const epub = await request(app)
       .get(`/api/publishing/${projectId}/export/epub`)
       .set(auth(token))

@@ -3,6 +3,7 @@ import request from 'supertest';
 import path from 'node:path';
 import fs from 'node:fs';
 import JSZip from 'jszip';
+import { finalizeBookForExport } from './helpers/finalizeBookForExport.js';
 
 const testDbPath = path.join(__dirname, '..', 'data', `test-${Date.now()}.db`);
 process.env.DB_PATH = testDbPath;
@@ -435,6 +436,7 @@ describe('Folio & Quill Book Publishing Studio — End-to-End Acceptance Suite',
     expect(revRes.status).toBe(200);
     expect(revRes.body.review.statistics.totalWords).toBeGreaterThan(20);
 
+    await finalizeBookForExport(app, authorAToken, templateBookId);
     // Export EPUB and verify actual content inside XHTML archive
     const epubRes = await request(app)
       .get(`/api/publishing/${templateBookId}/export/epub`)
@@ -542,6 +544,7 @@ describe('Folio & Quill Book Publishing Studio — End-to-End Acceptance Suite',
   });
 
   it('21. Imports a real generated DOCX file and preserves headings & paragraphs', async () => {
+    await finalizeBookForExport(app, authorAToken, templateBookId);
     const docxExport = await request(app)
       .get(`/api/publishing/${templateBookId}/export/docx`)
       .set('Authorization', `Bearer ${authorAToken}`)
@@ -709,6 +712,7 @@ describe('Folio & Quill Book Publishing Studio — End-to-End Acceptance Suite',
     expect(afterApply.layoutId).toBe('recipe-classic-card');
     expect(afterApply.structuredData.ingredients[0].item).toContain('Mediterranean sea bass');
 
+    await finalizeBookForExport(app, authorAToken, cookId);
     // Verify exported EPUB contains automatic clickable Index page (index-toc.xhtml) jumping to chapter start anchors
     const epubRes = await request(app)
       .get(`/api/publishing/${cookId}/export/epub`)

@@ -3,6 +3,7 @@ import request from 'supertest';
 import path from 'node:path';
 import fs from 'node:fs';
 import JSZip from 'jszip';
+import { finalizeBookForExport } from './helpers/finalizeBookForExport.js';
 
 const testDbPath = path.join(process.cwd(), 'data', `chapter-pages-${Date.now()}.db`);
 process.env.DB_PATH = testDbPath;
@@ -46,6 +47,7 @@ describe('chapter pages in persistence and publication exports', () => {
       });
     projectId = created.body.project.id;
     chapterId = created.body.chapters[0].id;
+    await finalizeBookForExport(app, token, projectId);
   });
 
   afterAll(() => {

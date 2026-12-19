@@ -479,8 +479,15 @@ function subtitlePlainText(value) {
   return parseHtmlBlocks(safeHtml).map((block) => block.text).filter(Boolean).join(' ').trim();
 }
 
-function collectOrderedSections({ project, chapters = [], metadata = {} }) {
+function collectOrderedSections({ project, chapters = [], metadata = {}, exportScope = 'book' }) {
   const activeChapters = chapters.filter(c => c.status !== 'skipped');
+  if (exportScope === 'chapter') {
+    return {
+      frontSections: [],
+      bodyChapters: activeChapters.length > 0 ? activeChapters : chapters,
+      backSections: []
+    };
+  }
   const fm = metadata?.frontMatter || {};
   const bm = metadata?.backMatter || {};
 
@@ -756,9 +763,10 @@ function fitImageSize(image, maxWidth, maxHeight) {
 }
 
 // 1. Generate Real DOCX Buffer
-async function generateDocxExport({ project, chapters = [], formatting = {}, metadata = {} }) {
+async function generateDocxExport({ project, chapters = [], formatting = {}, metadata = {}, exportScope = 'book' }) {
   const trim = TRIM_DIMENSIONS_INCHES[formatting.trimSize || '5.5x8.5'] || TRIM_DIMENSIONS_INCHES['5.5x8.5'];
   const fontSizeHalfPt = Math.round((Number(formatting.fontSizePt) || 11.5) * 2);
+  const chapterOnly = exportScope === 'chapter';
   let coverConfig = {};
   try {
     coverConfig = typeof project.coverConfig === 'object' && project.coverConfig
@@ -771,7 +779,7 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
   const coverTitleColor = coverConfig.wordArt?.fillMode === 'solid'
     ? String(coverConfig.wordArt?.fillColor || '').replace(/^#/, '').slice(0, 6).toUpperCase() || undefined
     : undefined;
-  const { frontSections, bodyChapters, backSections } = collectOrderedSections({ project, chapters, metadata });
+  const { frontSections, bodyChapters, backSections } = collectOrderedSections({ project, chapters, metadata, exportScope });
   const chapterImageMap = new Map();
   await Promise.all(bodyChapters.map(async (ch) => {
     chapterImageMap.set(ch, await prepareChapterImages(ch));
@@ -779,6 +787,7 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
 
   const children = [];
 
+  if (!chapterOnly) {
   children.push(
     new Paragraph({
       alignment: AlignmentType.CENTER,
@@ -834,8 +843,9 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
   if (metadata?.isbnEbook) {
     children.push(new Paragraph({ children: [new TextRun({ text: `eBook ISBN: ${metadata.isbnEbook}`, size: 18 })] }));
   }
+  }
 
-  if (formatting.includeToc !== false) {
+  if (!chapterOnly && formatting.includeToc !== false) {
     children.push(
       new Paragraph({ children: [new PageBreak()] }),
       new Paragraph({
@@ -930,7 +940,7 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
   const DOCX_IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/bmp': 'bmp' };
 
   const appendSectionBlocks = (title, subtitle, htmlContent, { anchor = null, images = [] } = {}) => {
-    children.push(new Paragraph({ children: [new PageBreak()] }));
+    if (children.length > 0) children.push(new Paragraph({ children: [new PageBreak()] }));
     const headingRun = new TextRun({ text: title, bold: true, size: 34 });
     children.push(
       new Paragraph({
@@ -1119,7 +1129,7 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
 }
 
 // 2. Generate Real Typeset PDF Buffer
-async function generatePdfExport({ project, chapters = [], formatting = {}, metadata = {} }) {
+async function generatePdfExport({ project, chapters = [], formatting = {}, metadata = {}, exportScope = 'book' }) {
   return new Promise(async (resolve, reject) => {
     try {
       const trim = TRIM_DIMENSIONS_INCHES[formatting.trimSize || '5.5x8.5'] || TRIM_DIMENSIONS_INCHES['5.5x8.5'];
@@ -1136,7 +1146,8 @@ async function generatePdfExport({ project, chapters = [], formatting = {}, meta
 
       const fontSize = Number(formatting.fontSizePt) || 11.5;
       const lineGap = Math.max(2, Math.round((Number(formatting.lineSpacing || 1.45) - 1) * fontSize));
-      const { frontSections, bodyChapters, backSections } = collectOrderedSections({ project, chapters, metadata });
+      const chapterOnly = exportScope === 'chapter';
+      const { frontSections, bodyChapters, backSections } = collectOrderedSections({ project, chapters, metadata, exportScope });
       const chapterImageMap = new Map();
       await Promise.all(bodyChapters.map(async (ch) => {
         chapterImageMap.set(ch, await prepareChapterImages(ch));
@@ -1234,6 +1245,7 @@ async function generatePdfExport({ project, chapters = [], formatting = {}, meta
       decorateCurrentPdfPage();
       doc.on('pageAdded', decorateCurrentPdfPage);
 
+      if (!chapterOnly) {
       doc.moveDown(4);
       doc.font('Times-Bold').fontSize(24).fillColor(pdfCoverColor).text(pdfCoverTitle, { align: 'center' });
       doc.fillColor(tplPageText);
@@ -1290,6 +1302,7 @@ async function generatePdfExport({ project, chapters = [], formatting = {}, meta
           doc.font('Times-Italic').text(s.title, { lineGap: 4 });
         });
       }
+      }
 
       const renderSectionImages = (images = []) => {
         const contentWidth = pageWidthPt - margins.left - margins.right;
@@ -1327,12 +1340,14 @@ async function generatePdfExport({ project, chapters = [], formatting = {}, meta
         });
       };
 
+      let renderedSectionCount = 0;
       const renderSection = (title, subtitle, htmlContent, destName = null, images = []) => {
-        doc.addPage();
+        if (renderedSectionCount > 0 || !chapterOnly) doc.addPage();
+        renderedSectionCount += 1;
         if (destName && typeof doc.addNamedDestination === 'function') {
           doc.addNamedDestination(destName);
         }
-        if (formatting.includeToc !== false) {
+        if (!chapterOnly && formatting.includeToc !== false) {
           doc.font('Times-Bold').fontSize(9.5).fillColor(tplAccent).text('↑ Back to Chapter Index', {
             align: 'right',
             goTo: 'book-index',
@@ -1407,12 +1422,13 @@ async function generatePdfExport({ project, chapters = [], formatting = {}, meta
       backSections.forEach(s => renderSection(s.title, '', s.contentHtml));
 
       const range = doc.bufferedPageRange();
+      const firstNumberedPage = chapterOnly ? 0 : 2;
       for (let i = range.start; i < range.start + range.count; i++) {
-        if (i < 2) continue;
+        if (i < firstNumberedPage) continue;
         doc.switchToPage(i);
         if (formatting.pageNumberingStyle !== 'none') {
           doc.font('Times-Roman').fontSize(9).text(
-            String(i - 1),
+            String(chapterOnly ? i + 1 : i - 1),
             margins.left,
             pageHeightPt - margins.bottom + 12,
             { width: pageWidthPt - margins.left - margins.right, align: 'center', lineBreak: false }
@@ -1428,7 +1444,7 @@ async function generatePdfExport({ project, chapters = [], formatting = {}, meta
 }
 
 // 3. Generate Valid Reflowable EPUB 3 Archive Buffer
-async function generateEpubExport({ project, chapters = [], formatting = {}, metadata = {}, assets = [] }) {
+async function generateEpubExport({ project, chapters = [], formatting = {}, metadata = {}, assets = [], exportScope = 'book' }) {
   const zip = new JSZip();
 
   zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
@@ -1444,7 +1460,8 @@ async function generateEpubExport({ project, chapters = [], formatting = {}, met
   );
 
   const oebps = zip.folder('OEBPS');
-  const { frontSections, bodyChapters, backSections } = collectOrderedSections({ project, chapters, metadata });
+  const chapterOnly = exportScope === 'chapter';
+  const { frontSections, bodyChapters, backSections } = collectOrderedSections({ project, chapters, metadata, exportScope });
 
   const escapeXml = (str = '') =>
     String(str)
@@ -1531,8 +1548,8 @@ async function generateEpubExport({ project, chapters = [], formatting = {}, met
     return null;
   };
 
-  const embeddedCover = embedCoverAsset(coverConfig.coverImage, 'cover');
-  const embeddedAuthorPhoto = coverConfig.showAuthorPhoto
+  const embeddedCover = chapterOnly ? null : embedCoverAsset(coverConfig.coverImage, 'cover');
+  const embeddedAuthorPhoto = !chapterOnly && coverConfig.showAuthorPhoto
     ? embedCoverAsset(coverConfig.authorPhotoUrl, 'cover-author')
     : null;
 
@@ -1800,10 +1817,12 @@ mark { background-color: #FFF3B0; color: inherit; }
   </div>
 </body>
 </html>`;
-  oebps.file('title.xhtml', titleXhtml);
-  manifestItems.push(`<item id="title-page" href="title.xhtml" media-type="application/xhtml+xml"/>`);
-  spineItems.push(`<itemref idref="title-page"/>`);
-  navLinks.push({ id: 'title-page', href: 'title.xhtml', title: 'Title Page' });
+  if (!chapterOnly) {
+    oebps.file('title.xhtml', titleXhtml);
+    manifestItems.push(`<item id="title-page" href="title.xhtml" media-type="application/xhtml+xml"/>`);
+    spineItems.push(`<itemref idref="title-page"/>`);
+    navLinks.push({ id: 'title-page', href: 'title.xhtml', title: 'Title Page' });
+  }
 
   // Designed front cover as the very first page of the book, using the embedded
   // cover image (if any) plus word-art title, author wording, name and photo.
@@ -1824,6 +1843,7 @@ mark { background-color: #FFF3B0; color: inherit; }
   const coverXhtml = embeddedCover
     ? `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="${escapeXml(metadata?.language || 'en')}">\n<head>\n  <title>Cover</title>\n  <link rel="stylesheet" type="text/css" href="styles.css"/>\n</head>\n<body>\n  <section class="cover-page">\n    <img class="cover-bg" src="${escapeXml(embeddedCover.href)}" alt="Cover of ${escapeXml(project.title)}"/>\n    <div class="cover-dim" aria-hidden="true"></div>${coverBodyInner}\n  </section>\n</body>\n</html>`
     : `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="${escapeXml(metadata?.language || 'en')}">\n<head>\n  <title>Cover</title>\n  <link rel="stylesheet" type="text/css" href="styles.css"/>\n</head>\n<body>\n  <section class="cover-page no-image">${coverBodyInner}\n  </section>\n</body>\n</html>`;
+  if (!chapterOnly) {
   oebps.file('cover.xhtml', coverXhtml);
   manifestItems.push(`<item id="cover-page" href="cover.xhtml" media-type="application/xhtml+xml"/>`);
   spineItems.unshift(`<itemref idref="cover-page"/>`);
@@ -1833,6 +1853,7 @@ mark { background-color: #FFF3B0; color: inherit; }
   }
   if (embeddedAuthorPhoto) {
     manifestItems.push(`<item id="cover-author-photo" href="${embeddedAuthorPhoto.href}" media-type="${embeddedAuthorPhoto.mime}"/>`);
+  }
   }
 
   const allOrdered = [
@@ -1864,10 +1885,12 @@ mark { background-color: #FFF3B0; color: inherit; }
   </section>
 </body>
 </html>`;
-  oebps.file('index-toc.xhtml', indexPageXhtml);
-  manifestItems.push(`<item id="index-toc" href="index-toc.xhtml" media-type="application/xhtml+xml"/>`);
-  spineItems.push(`<itemref idref="index-toc"/>`);
-  navLinks.push({ id: 'index-toc', href: 'index-toc.xhtml', title: 'Index & Contents' });
+  if (!chapterOnly) {
+    oebps.file('index-toc.xhtml', indexPageXhtml);
+    manifestItems.push(`<item id="index-toc" href="index-toc.xhtml" media-type="application/xhtml+xml"/>`);
+    spineItems.push(`<itemref idref="index-toc"/>`);
+    navLinks.push({ id: 'index-toc', href: 'index-toc.xhtml', title: 'Index & Contents' });
+  }
 
   let pagePhotoCounter = 0;
   allOrdered.forEach(sec => {
@@ -1906,7 +1929,7 @@ mark { background-color: #FFF3B0; color: inherit; }
     ${sec.subtitle && !sec.subtitleInBody ? `<p class="subtitle">${escapeXml(sec.subtitle)}</p>` : ''}
     ${figuresHtml}
     ${sanitizeXhtmlBody(sec.html)}
-    <p style="margin-top:2em; text-align:center; text-indent:0;"><a href="index-toc.xhtml#book-index">&#8593; Back to Index</a></p>
+    ${chapterOnly ? '' : '<p style="margin-top:2em; text-align:center; text-indent:0;"><a href="index-toc.xhtml#book-index">&#8593; Back to Index</a></p>'}
   </section>
 </body>
 </html>`;

@@ -9,6 +9,11 @@ const { createInitialChapterVersion } = require('../versioning');
 const { parseImportedFile } = require('../importEngine');
 const { chapterForLegacyExport } = require('../exportAdapter');
 const {
+  SUPPORTED_EXPORT_FORMATS,
+  getExportCompletionError,
+  selectExportChapters
+} = require('../exportCompletion');
+const {
   generateDocxExport,
   generatePdfExport,
   generateEpubExport,
@@ -68,9 +73,28 @@ router.get('/:projectId/export/:format', requireAuth, async (req, res) => {
     if (!bundle.chapters || bundle.chapters.length === 0) {
       return res.status(400).json({ error: 'Cannot export an empty manuscript with zero chapters. Add at least one chapter first.' });
     }
+    if (!SUPPORTED_EXPORT_FORMATS.has(format)) {
+      return res.status(400).json({ error: `Unsupported export format "${format}". Supported formats: docx, pdf, epub, json.` });
+    }
+    if (req.query.chapterId !== undefined && (typeof req.query.chapterId !== 'string' || !req.query.chapterId.trim())) {
+      return res.status(400).json({ error: 'chapterId must be one non-empty chapter ID.', code: 'INVALID_CHAPTER_SCOPE' });
+    }
+    const chapterId = typeof req.query.chapterId === 'string' ? req.query.chapterId.trim() : '';
+    const completionError = getExportCompletionError({
+      project: bundle.project,
+      chapters: bundle.chapters,
+      format,
+      chapterId
+    });
+    if (completionError) {
+      const { status, ...body } = completionError;
+      return res.status(status).json(body);
+    }
     const exportBundle = {
       ...bundle,
-      chapters: bundle.chapters.map((chapter) => chapterForLegacyExport(chapter, bundle.assets))
+      exportScope: chapterId ? 'chapter' : 'book',
+      chapters: selectExportChapters(bundle.chapters, chapterId)
+        .map((chapter) => chapterForLegacyExport(chapter, bundle.assets))
     };
 
     const safeSlug = (bundle.project.title || 'manuscript')

@@ -18,7 +18,9 @@ import ExactTemplatePageRenderer from '../components/ExactTemplatePageRenderer';
 import BookIndexPageRenderer from '../components/BookIndexPageRenderer';
 import CoverArtwork from '../components/CoverArtwork';
 import IntroductionPageEditor from '../components/IntroductionPageEditor';
+import ExportCompletionPanel from '../components/ExportCompletionPanel';
 import { getChapterPageForEditor, getChapterPages } from '../utils/chapterPages';
+import { getExportCompletionState } from '../utils/exportCompletion';
 
 const CLASSICAL_SERIF =
   '"Playfair Display", "Cinzel", "Cormorant Garamond", "Newsreader", "Lora", Georgia, "Times New Roman", serif';
@@ -52,6 +54,8 @@ const NAVY_BTN_STYLE = {
 export default function ExportPublishView({
   project,
   chapters: chaptersProp,
+  onUpdateProject,
+  onUpdateChapter,
   notify = () => {}
 }) {
   const [downloadingFormat, setDownloadingFormat] = useState(null);
@@ -74,12 +78,17 @@ export default function ExportPublishView({
     categoryTemplates[0];
 
   const chapters = chaptersProp || project.chapters || [];
+  const completionState = getExportCompletionState(project, chapters);
   const currentChapter = chapters[activeChapterIndex] || chapters[0] || null;
   const currentChapterPages = getChapterPages(currentChapter);
   const currentPageIndex = Math.max(0, Math.min(activePageIndex, Math.max(0, currentChapterPages.length - 1)));
   const currentPageChapter = getChapterPageForEditor(currentChapter, currentPageIndex, { categoryId: activeCategory.id });
 
   const handleDownload = async (format) => {
+    if (!completionState.bookCompleted) {
+      notify('Complete every non-skipped chapter and mark the book complete before downloading the full book.', 'error');
+      return;
+    }
     setDownloadingFormat(format);
     try {
       await downloadExportFile(
@@ -127,7 +136,7 @@ export default function ExportPublishView({
             className="text-sm sm:text-base italic mt-1"
             style={{ color: '#F3D78B' }}
           >
-            The Chapter Index lists your chapters. Download a complete EPUB, PDF, DOCX, or JSON backup; each chapter export contains all of its pages.
+            Preview the Chapter Index and pages anytime. Final chapter files unlock per completed chapter; full-book EPUB, PDF, and DOCX downloads unlock when the book is complete.
           </p>
         </div>
 
@@ -139,6 +148,15 @@ export default function ExportPublishView({
           <span>Auto-Sized for All Tablets &amp; E-Readers</span>
         </div>
       </div>
+
+      <ExportCompletionPanel
+        project={project}
+        chapters={chapters}
+        currentChapter={currentChapter}
+        onUpdateProject={onUpdateProject}
+        onUpdateChapter={onUpdateChapter}
+        notify={notify}
+      />
 
       {/* SECTION 1: INTERACTIVE CLICKABLE INDEX PAGE & LIVE TABLET READER */}
       <div className="rounded-3xl p-6 sm:p-8 space-y-6" style={BLOCK_STYLE}>
@@ -444,16 +462,18 @@ export default function ExportPublishView({
 
           <button
             type="button"
-            disabled={downloadingFormat === 'epub'}
+            disabled={!completionState.bookCompleted || downloadingFormat === 'epub'}
             onClick={() => handleDownload('epub')}
-            className="mt-6 w-full py-3.5 px-4 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 transition-all hover:brightness-105"
+            className="mt-6 w-full py-3.5 px-4 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 transition-all hover:brightness-105 disabled:opacity-50 disabled:cursor-not-allowed"
             style={GOLD_BTN_STYLE}
           >
             <Download className="w-4 h-4 text-[#061128]" />
             <span>
               {downloadingFormat === 'epub'
                 ? 'Creating EPUB...'
-                : 'Download Tablet EPUB (Chapter Index)'}
+                : !completionState.bookCompleted
+                  ? 'Complete book to download EPUB'
+                  : 'Download Tablet EPUB (Chapter Index)'}
             </span>
           </button>
         </div>
@@ -505,16 +525,18 @@ export default function ExportPublishView({
 
           <button
             type="button"
-            disabled={downloadingFormat === 'pdf'}
+            disabled={!completionState.bookCompleted || downloadingFormat === 'pdf'}
             onClick={() => handleDownload('pdf')}
-            className="mt-6 w-full py-3.5 px-4 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 transition-all hover:brightness-105"
+            className="mt-6 w-full py-3.5 px-4 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 transition-all hover:brightness-105 disabled:opacity-50 disabled:cursor-not-allowed"
             style={GOLD_BTN_STYLE}
           >
             <Download className="w-4 h-4 text-[#061128]" />
             <span>
               {downloadingFormat === 'pdf'
                 ? 'Creating PDF...'
-                : 'Download Styled PDF (Chapter Index)'}
+                : !completionState.bookCompleted
+                  ? 'Complete book to download PDF'
+                  : 'Download Styled PDF (Chapter Index)'}
             </span>
           </button>
         </div>
@@ -558,16 +580,18 @@ export default function ExportPublishView({
 
             <button
               type="button"
-              disabled={downloadingFormat === 'docx'}
+              disabled={!completionState.bookCompleted || downloadingFormat === 'docx'}
               onClick={() => handleDownload('docx')}
-              className="py-3.5 px-7 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 shrink-0 transition-all hover:brightness-110"
+              className="py-3.5 px-7 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 shrink-0 transition-all hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed"
               style={NAVY_BTN_STYLE}
             >
               <Download className="w-4 h-4 text-[#F5C451]" />
               <span>
                 {downloadingFormat === 'docx'
                   ? 'Creating Word File...'
-                  : 'Download Word Document (.DOCX)'}
+                  : !completionState.bookCompleted
+                    ? 'Complete book to download DOCX'
+                    : 'Download Word Document (.DOCX)'}
               </span>
             </button>
           </div>

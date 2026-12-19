@@ -3,6 +3,7 @@ import request from 'supertest';
 import path from 'node:path';
 import fs from 'node:fs';
 import JSZip from 'jszip';
+import { finalizeBookForExport } from './helpers/finalizeBookForExport.js';
 import {
   legacyChapterToCanonical,
   updateCanonicalBlock
@@ -133,6 +134,7 @@ describe('Phase 2 canonical chapter API', () => {
 
     const reopened = await getChapter(projectId, chapter.id);
     expect(reopened.contentHtml).toContain('Words edited through a canonical block.');
+    await finalizeBookForExport(app, token, projectId);
     const epub = await request(app)
       .get(`/api/publishing/${projectId}/export/epub`)
       .set(auth(token))
@@ -251,6 +253,7 @@ describe('Phase 2 canonical chapter API', () => {
       expect(canonicalPage.blocks.find((block) => block.props.field === testCase.field)?.props.value)
         .toBe(edited);
 
+      await finalizeBookForExport(app, token, created.body.project.id);
       const epub = await request(app)
         .get(`/api/publishing/${created.body.project.id}/export/epub`)
         .set(auth(token))
@@ -318,6 +321,7 @@ describe('Phase 2 canonical chapter API', () => {
     expect(reopened.structuredData.pages[1].title).toBe('Edited later heading');
     expect(reopened.canonicalData.pages[1].title).toBe('Edited later heading');
 
+    await finalizeBookForExport(app, token, created.body.project.id);
     const epub = await request(app)
       .get(`/api/publishing/${created.body.project.id}/export/epub`)
       .set(auth(token))

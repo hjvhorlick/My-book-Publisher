@@ -22,6 +22,7 @@ import { sanitizeRichHtml, sanitizeSemanticHtml } from '../shared/richText.mjs';
 import { legacyDocumentFixture } from './fixtures/legacyDocumentFixtures.js';
 import { buildCanonicalChapterSavePayload, buildChapterPagePatch } from '../src/utils/chapterPages.js';
 import { decodedPdfText } from './helpers/pdfFixtureText.js';
+import { finalizeBookForExport } from './helpers/finalizeBookForExport.js';
 
 const testDbPath = path.join(process.cwd(), 'data', `phase3-semantic-${Date.now()}.db`);
 process.env.DB_PATH = testDbPath;
@@ -408,18 +409,6 @@ describe('Phase 3 browser payload and chapter API round-trip', () => {
     const reopened = await request(app).get(`/api/projects/${projectId}`).set(auth);
     const reopenedChapter = reopened.body.chapters.find((item) => item.id === chapterId);
     expect(reopenedChapter.canonicalData.pages[0].blocks.find((item) => item.id === block.id).style).toMatchObject({ spaceAfterPt: 12, alignment: 'right', keepWithNext: true });
-    const epub = await request(app).get(`/api/publishing/${projectId}/export/epub`).set(auth).buffer(true).parse((response, callback) => {
-      const chunks = [];
-      response.on('data', (chunk) => chunks.push(chunk));
-      response.on('end', () => callback(null, Buffer.concat(chunks)));
-    });
-    expect(epub.status).toBe(200);
-    const zip = await JSZip.loadAsync(epub.body);
-    const xhtml = await zip.file('OEBPS/chapter-1.xhtml').async('string');
-    expect(xhtml).toContain('margin-bottom:12pt');
-    expect(xhtml).toContain('text-align:right');
-    expect(xhtml).toContain('data-keep-with-next="true"');
-
     const directValue = '<p>Direct <strong>API</strong> text with <a href="https://example.com/direct">a link</a>.</p>';
     const savedCanonicalBlock = saved.body.chapter.canonicalData.pages[0].blocks.find((item) => item.id === block.id);
     const directSaved = await request(app).put(`/api/projects/${projectId}/chapters/${chapterId}`).set(auth).send({
@@ -449,6 +438,19 @@ describe('Phase 3 browser payload and chapter API round-trip', () => {
     const afterInvalidChapter = afterInvalid.body.chapters.find((item) => item.id === chapterId);
     expect(afterInvalidChapter.version).toBe(directSaved.body.version);
     expect(afterInvalidChapter.canonicalData.pages[0].blocks.find((item) => item.id === block.id).props.value).toBe(directValue);
+
+    await finalizeBookForExport(app, registration.body.token, projectId);
+    const epub = await request(app).get(`/api/publishing/${projectId}/export/epub`).set(auth).buffer(true).parse((response, callback) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => callback(null, Buffer.concat(chunks)));
+    });
+    expect(epub.status).toBe(200);
+    const zip = await JSZip.loadAsync(epub.body);
+    const xhtml = await zip.file('OEBPS/chapter-1.xhtml').async('string');
+    expect(xhtml).toContain('margin-bottom:18pt');
+    expect(xhtml).toContain('text-align:right');
+    expect(xhtml).toContain('data-keep-with-next="true"');
   }, 30000);
 
   it('saves and reopens a named text look through the chapter API', async () => {
@@ -488,6 +490,7 @@ describe('Phase 3 browser payload and chapter API round-trip', () => {
     const reopenedChapter = reopened.body.chapters.find((item) => item.id === chapterId);
     expect(reopenedChapter.canonicalData.pages[0].blocks.find((item) => item.id === block.id).style).toMatchObject({ textLook: 'heading' });
 
+    await finalizeBookForExport(app, registration.body.token, projectId);
     const epub = await request(app).get(`/api/publishing/${projectId}/export/epub`).set(auth).buffer(true).parse((response, callback) => {
       const chunks = [];
       response.on('data', (chunk) => chunks.push(chunk));
@@ -586,6 +589,7 @@ describe('Phase 3 browser payload and chapter API round-trip', () => {
     });
     expect(reopenedBlock.assetRefs).toEqual([originalAsset.id, renditionAsset.id].sort());
 
+    await finalizeBookForExport(app, registration.body.token, projectId);
     const epub = await request(app).get(`/api/publishing/${projectId}/export/epub`).set(auth).buffer(true).parse((response, callback) => {
       const chunks = [];
       response.on('data', (chunk) => chunks.push(chunk));

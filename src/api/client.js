@@ -110,9 +110,10 @@ export async function apiRequest(path, options = {}) {
   return response;
 }
 
-export async function downloadExportFile(projectId, format, fallbackFilename) {
+export async function downloadExportFile(projectId, format, fallbackFilename, { chapterId = '' } = {}) {
   const token = getStoredToken();
-  const response = await fetch(`/api/publishing/${projectId}/export/${format}`, {
+  const scopeQuery = chapterId ? `?chapterId=${encodeURIComponent(chapterId)}` : '';
+  const response = await fetch(`/api/publishing/${projectId}/export/${format}${scopeQuery}`, {
     method: 'GET',
     headers: token ? { Authorization: `Bearer ${token}` } : {}
   });
