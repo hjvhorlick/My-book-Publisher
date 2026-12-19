@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -117,7 +117,10 @@ export default function WritingStudioView({
   const activeIdx = chapters.findIndex((chapter) => chapter.id === activeChapter?.id);
   const activePages = getChapterPages(activeChapter);
   const safePageIndex = Math.max(0, Math.min(Number(activePageIndex) || 0, Math.max(0, activePages.length - 1)));
-  const activePageChapter = getChapterPageForEditor(activeChapter, safePageIndex);
+  const activePageChapter = useMemo(
+    () => getChapterPageForEditor(activeChapter, safePageIndex, { categoryId: activeCategory.id }),
+    [activeChapter, safePageIndex, activeCategory.id]
+  );
   const activeSaveState = saveStates[activeChapter?.id];
   const saving = manualSaving || Boolean(activeSaveState?.pending);
 
@@ -267,7 +270,7 @@ export default function WritingStudioView({
     const draftPatch = activePagePreviewRef.current?.() || null;
     const chapterIndex = activeIdx >= 0 ? activeIdx : 0;
     setPagePreview({
-      chapter: buildChapterPagePreview(activePageChapter, draftPatch),
+      chapter: buildChapterPagePreview(activePageChapter, draftPatch, { categoryId: activeCategory.id }),
       chapterIndex,
       pageIndex: safePageIndex,
       totalPages: activePages.length,

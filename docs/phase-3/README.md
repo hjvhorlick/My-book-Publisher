@@ -2,7 +2,7 @@
 
 Date: 2026-12-18
 
-Branch: `arena/d784e228-my-book-publisher`
+Branch: `arena/74c53a2b-my-book-publisher`
 
 Status: **work in progress; Phase 3 exit criteria are not yet met**
 
@@ -14,6 +14,8 @@ Status: **work in progress; Phase 3 exit criteria are not yet met**
 - Per-block format-capability matrices with explicit PDF/internal-link fallbacks. Original text remains present; no drop-cap or text-art screenshots were introduced.
 - Atomic `semanticPatch` handling through the existing chapter save coordinator, canonical validation, legacy derivation, compatibility snapshots, and recovery payload path. The chapter PUT API now also accepts patch-only requests and rejects invalid patches without saving; style operations are complete snapshots so an empty snapshot resets inheritance.
 - Active native controls for heading level, numbered-list flags, quote attribution, and callout title/tone. Props and styles save together without changing coordinator ordering; visible attribution/titles count toward the existing word budget. Template-dependent heading/list semantics and tone appearance retain explicit review notices.
+- Active template editors and the read-only studio Preview now use pending semantic operations in their working canonical snapshot. Successive unsaved callout edits, quote attribution, heading/list props, second-page isolation, and coordinator payload derivation have integration coverage; opening Preview does not save or mutate the saved canonical chapter.
+- Legacy chapters without a stored canonical snapshot now receive a non-mutating full-chapter projection in the page-editor adapter, so semantic inspectors also work on later pages. The projection preserves page IDs and unknown legacy fields, does not replace explicit null/malformed canonical data, and is memoized in the writing studio.
 - Canonical validation for known semantic props and raw figure/table shapes, traced through route derivation, design snapshots/restore, and export adaptation. Unknown future props remain retained.
 - Informational `diagramNodes` round-trip coverage and readable publication fallbacks. Diagram geometry has no active template screen renderer or structure inspector in this phase; the capability matrix says so rather than implying screen support.
 - Safe browser-relative link handling with a shared standalone-publication policy. Relative, `./`, `../`, query, root-relative, and fragment links remain readable text without unresolved DOCX/PDF/EPUB destinations; unsafe and host-switching links are rejected.
@@ -28,9 +30,9 @@ Status: **work in progress; Phase 3 exit criteria are not yet met**
 
 ## Automated evidence
 
-- Focused Phase 3 run: **32/32 tests passed across 4 files** (`phase3SemanticFormatting`, `phase3SemanticProps`, `phase3PropertyMatrix`, and `blockPropertiesInspector`).
-- `npm test -- --reporter=dot`: **201/201 tests passed across 42 files**.
-- `npm run build`: **2,294 modules transformed**; main JS **648.95 kB / 187.44 kB gzip**. The existing chunk-size warning remains.
+- Focused Phase 3 run: **39/39 tests passed across 5 files** (`phase3SemanticFormatting`, `phase3SemanticProps`, `phase3PropertyMatrix`, `blockPropertiesInspector`, and `templateSemanticPropsWorkflow`).
+- `npm test -- --reporter=dot`: **209/209 tests passed across 43 files**.
+- `npm run build`: **2,294 modules transformed**; main JS **649.87 kB / 187.73 kB gzip**. The existing chunk-size warning remains.
 - `git diff --check`: passed.
 - `npm run phase3:artifacts`: **9/9 tests passed** and generated the semantic DOCX, PDF, and EPUB fixtures under `data/phase-3-artifacts/`.
 - `npm run phase3:inspect`: **14/14 structural checks passed**. The report is written to `data/phase-3-artifacts/inspection-results.json`.

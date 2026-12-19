@@ -22,9 +22,17 @@ export function getChapterPages(chapter) {
   return normalizeLegacyPages(chapter);
 }
 
-/** Compose the chapter-shaped object expected by the page editor for one page. */
-export function getChapterPageForEditor(chapter, pageIndex = 0) {
-  return legacyPageForEditor(chapter, pageIndex);
+/** Compose the chapter-shaped object expected by the page editor for one page.
+ * Older API rows may not have a canonical snapshot yet. Project the complete
+ * chapter before selecting the page so later pages get the same inspectors as
+ * page one, without rewriting the saved row or replacing explicit bad data. */
+export function getChapterPageForEditor(chapter, pageIndex = 0, { categoryId = null } = {}) {
+  const pageChapter = legacyPageForEditor(chapter, pageIndex);
+  if (!pageChapter || pageChapter.canonicalData !== undefined) return pageChapter;
+  return {
+    ...pageChapter,
+    canonicalData: legacyChapterToCanonical(chapter, { categoryId })
+  };
 }
 
 /** Convert a page-editor save into the chapter-row update expected by the API. */
@@ -85,7 +93,7 @@ export function buildChapterPagePatch(chapter, pageIndex = 0, updates = {}) {
  * before anything is written to the book. With no draft patch the saved
  * page is returned unchanged.
  */
-export function buildChapterPagePreview(pageChapter, draftPatch = null) {
+export function buildChapterPagePreview(pageChapter, draftPatch = null, { categoryId = null } = {}) {
   if (!pageChapter) return null;
   if (!draftPatch || typeof draftPatch !== 'object') return pageChapter;
 
@@ -95,10 +103,22 @@ export function buildChapterPagePreview(pageChapter, draftPatch = null) {
   if (draftPatch.contentHtml !== undefined) preview.contentHtml = draftPatch.contentHtml;
   if (draftPatch.sectionType !== undefined) preview.sectionType = draftPatch.sectionType;
   if (draftPatch.layoutId !== undefined) preview.layoutId = draftPatch.layoutId;
+  const structuredPatch = pageStructuredData(draftPatch.structuredData);
+  const semanticPatch = draftPatch.semanticPatch || structuredPatch.semanticPatch || null;
+  delete structuredPatch.semanticPatch;
   preview.structuredData = {
     ...pageStructuredData(pageChapter.structuredData),
-    ...pageStructuredData(draftPatch.structuredData)
+    ...structuredPatch
   };
+
+  // The read-only renderer uses canonical blocks for semantic presentation.
+  // Apply the same operations as a save to a cloned snapshot, but never write
+  // them to the saved chapter or send a request merely because Preview opened.
+  if (semanticPatch) {
+    const canonical = pageChapter.canonicalData
+      || legacyChapterToCanonical(preview, { categoryId });
+    if (canonical) preview.canonicalData = applyCanonicalSemanticPatch(canonical, semanticPatch);
+  }
   return preview;
 }
 

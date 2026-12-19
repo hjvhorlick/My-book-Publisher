@@ -44,6 +44,28 @@ describe('chapter page persistence helpers', () => {
     });
   });
 
+  it('projects missing canonical data for later legacy pages without replacing explicit data', () => {
+    const chapter = makeChapter();
+    const pages = appendChapterPage(chapter, 0);
+    const withTwo = {
+      ...chapter,
+      structuredData: {
+        ...chapter.structuredData,
+        pages: pages.map((page, index) => index === 1
+          ? { ...page, structuredData: { ...page.structuredData, futureField: { retained: true } } }
+          : page)
+      }
+    };
+
+    const editorPage = getChapterPageForEditor(withTwo, 1, { categoryId: 'book' });
+    expect(editorPage.canonicalData.pages.map((page) => page.id)).toEqual(pages.map((page) => page.id));
+    expect(editorPage.canonicalData.pages[1].compatibility.structuredData.futureField).toEqual({ retained: true });
+    expect(withTwo.canonicalData).toBeUndefined();
+
+    const explicitNull = { ...withTwo, canonicalData: null };
+    expect(getChapterPageForEditor(explicitNull, 1).canonicalData).toBeNull();
+  });
+
   it('saves page-one title changes on the chapter so the Index title updates automatically', () => {
     const chapter = makeChapter();
     const patch = buildChapterPagePatch(chapter, 0, {
