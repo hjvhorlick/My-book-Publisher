@@ -143,19 +143,28 @@ export function blockStyleFromCss(cssText = '') {
   return normalizeBlockStyle(style, { preserveUnknown: false });
 }
 
-/** Allow web, email, root-relative, and same-document links; reject active content. */
+/** Allow web, email, and same-origin relative links; reject active content. */
 export function sanitizeLinkHref(value) {
   const href = String(value || '').trim();
-  if (!href || /[\u0000-\u001f\u007f]/.test(href)) return '';
-  if (href.startsWith('#') && href.length > 1) return href;
-  if (href.startsWith('/') && !href.startsWith('//')) return href;
+  if (!href || /[\u0000-\u001f\u007f\\]/.test(href)) return '';
   try {
-    const parsed = new URL(href);
-    if (['http:', 'https:', 'mailto:'].includes(parsed.protocol)) return href;
+    const base = 'https://relative.invalid/';
+    const parsed = new URL(href, base);
+    if (!['http:', 'https:', 'mailto:'].includes(parsed.protocol)) return '';
+    const hasExplicitScheme = /^[a-z][a-z\d+.-]*:/i.test(href);
+    if (hasExplicitScheme) return href;
+    // Protocol-relative and backslash variants must not escape to another host.
+    if (href.startsWith('//') || parsed.origin !== new URL(base).origin) return '';
+    return href;
   } catch {
     return '';
   }
-  return '';
+}
+
+/** Only absolute web/email destinations are meaningful in standalone files. */
+export function isStandalonePublicationHref(value) {
+  const href = String(value || '').trim();
+  return /^(?:https?:\/\/|mailto:)/i.test(href) && Boolean(sanitizeLinkHref(href));
 }
 
 export function sanitizeFigureSrc(value) {

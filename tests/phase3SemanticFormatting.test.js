@@ -21,6 +21,7 @@ import {
 import { sanitizeRichHtml, sanitizeSemanticHtml } from '../shared/richText.mjs';
 import { legacyDocumentFixture } from './fixtures/legacyDocumentFixtures.js';
 import { buildCanonicalChapterSavePayload, buildChapterPagePatch } from '../src/utils/chapterPages.js';
+import { decodedPdfText } from './helpers/pdfFixtureText.js';
 
 const testDbPath = path.join(process.cwd(), 'data', `phase3-semantic-${Date.now()}.db`);
 process.env.DB_PATH = testDbPath;
@@ -34,7 +35,9 @@ const {
 } = require('../server/exportEngine');
 
 const VALID_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4UaGBFTEMLQkAUtVaAV8W4QQAAAAASUVORK5CYII=';
-const INLINE_HTML = '<p>Readable <strong>bold</strong> <s>strike</s> <sup>up</sup> <sub>down</sub> <mark>highlight</mark> <a href="https://example.com">link</a>.</p>';
+const WEBP = 'data:image/webp;base64,UklGRiQAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA';
+const MISSING_IMAGE = '/missing-phase3-image.png';
+const INLINE_HTML = '<p>Readable <strong>bold</strong> <s>strike</s> <sup>up</sup> <sub>down</sub> <mark>highlight</mark> <a href="https://example.com">link</a> <a href="/relative">Root words</a> <a href="#local">Fragment words</a> <a href="chapter.html">Relative words</a> <a href="./guide.html">Dot words</a> <a href="../up.html">Parent words</a> <a href="?mode=read">Query words</a>.</p>';
 
 function apiFixture(id) {
   const fixture = legacyDocumentFixture.chapters.find((chapter) => chapter.id === id);
@@ -121,7 +124,12 @@ function figureChapter() {
     contentHtml: '<p>Gallery note</p>',
     structuredData: { pages: [{ id: 'page-semantic-figure', contentHtml: '<p>Gallery note</p>', structuredData: {
       curatorialNote: '<p>Gallery note</p>',
-      captions: [{ imageUrl: VALID_PNG, title: 'Original caption', altText: 'Original alt' }],
+      captions: [
+        { imageUrl: VALID_PNG, title: 'Original caption', altText: 'Original alt' },
+        { imageUrl: VALID_PNG, title: 'Second caption', altText: 'Second alternative', rights: { creator: 'Second creator', note: 'Second permission' } },
+        { imageUrl: WEBP, title: 'WebP caption', altText: 'WebP alternative', rights: { creator: 'WebP creator', note: 'WebP permission' } },
+        { imageUrl: MISSING_IMAGE, title: 'Missing caption', altText: 'Missing alternative', rights: { creator: 'Missing creator', note: 'Missing permission' } }
+      ],
       pageStructure: 0
     } }] }
   };
@@ -151,6 +159,20 @@ describe('Phase 3 semantic model and sanitization', () => {
     expect(sanitizeRichHtml(fixtures[1])).toContain('<a href="https://example.com?a=1&amp;b=2">good</a>');
     expect(sanitizeLinkHref('javascript:alert(1)')).toBe('');
     expect(sanitizeLinkHref('#section')).toBe('#section');
+    for (const href of ['chapter.html', './guide.html', '../up.html', '?mode=read', '/relative', '#section']) {
+      expect(sanitizeLinkHref(href), href).toBe(href);
+    }
+    for (const href of ['//other.example/path', 'javascript:alert(1)', 'data:text/html,bad', '\\\\other.example\\path']) {
+      expect(sanitizeLinkHref(href), href).toBe('');
+    }
+    const publicationLinks = sanitizeSemanticHtml(INLINE_HTML, { linkPolicy: 'publication' });
+    expect(publicationLinks).toContain('<a href="https://example.com">link</a>');
+    for (const text of ['Root words', 'Fragment words', 'Relative words', 'Dot words', 'Parent words', 'Query words']) {
+      expect(publicationLinks).toContain(text);
+    }
+    for (const href of ['/relative', '#local', 'chapter.html', './guide.html', '../up.html', '?mode=read']) {
+      expect(publicationLinks).not.toContain(`href="${href}"`);
+    }
     expect(sanitizeSemanticHtml('<table><caption>Cap</caption><tr><th scope="col">H</th></tr></table><img src="x" onerror="bad" />'))
       .toContain('<table>');
   });
@@ -179,6 +201,29 @@ describe('Phase 3 semantic model and sanitization', () => {
     expect(pdf.message).not.toBe('');
     expect(pdf.message).toMatch(/readable|normal pagination|cross-references/);
     expect(getBlockFormatCapabilities(block).find((item) => item.format === 'json').status).toBe('supported');
+  });
+
+  it('warns before saving for unsupported image formats and unresolved publication links', () => {
+    const figure = {
+      id: 'figure-webp', type: 'figure', children: [],
+      props: { value: { src: WEBP, alt: 'WebP alternative', caption: 'WebP caption', rights: { creator: 'WebP creator' } } }
+    };
+    for (const format of ['docx', 'pdf', 'epub']) {
+      const result = getBlockFormatCapabilities(figure).find((item) => item.format === format);
+      expect(result.status).toBe('fallback');
+      expect(result.message).toMatch(/not-embedded|not embed/);
+      expect(result.message).toMatch(/alternative-text|alternative text/);
+    }
+    const linked = {
+      id: 'linked-root', type: 'paragraph', children: [],
+      props: { value: '<p><a href="/relative">Root words</a> <a href="#local">Fragment words</a> <a href="chapter.html">Relative words</a> <a href="./guide.html">Dot words</a> <a href="../up.html">Parent words</a> <a href="?mode=read">Query words</a></p>' }
+    };
+    for (const format of ['docx', 'pdf', 'epub']) {
+      const result = getBlockFormatCapabilities(linked, linked.props.value).find((item) => item.format === format);
+      expect(result.status).toBe('fallback');
+      expect(result.message).toMatch(/readable text/);
+      expect(result.message).toMatch(/Relative, query, fragment, and root-relative/);
+    }
   });
 });
 
@@ -233,7 +278,25 @@ describe('Phase 3 DOCX/PDF/EPUB semantic exports', () => {
     expect(xml).toContain('descr="Accessible alternative"');
     expect(xml).toContain('A. Photographer');
     expect(xml).toContain('https://example.com/license');
+    expect(xml).toContain('Second alternative');
+    expect(xml).toContain('Second caption');
+    expect(xml).toContain('Second creator');
+    expect(xml).toContain('Image not embedded');
+    expect(xml).toContain('WebP alternative');
+    expect(xml).toContain('WebP caption');
+    expect(xml).toContain('WebP creator');
+    expect(xml).toContain('Missing alternative');
+    expect(xml).toContain('Missing caption');
+    expect(xml).toContain('Missing creator');
+    expect(xml).not.toContain('descr="WebP alternative"');
+    expect(xml).not.toContain('descr="Missing alternative"');
+    for (const text of ['Root words', 'Fragment words', 'Relative words', 'Dot words', 'Parent words', 'Query words']) {
+      expect(xml).toContain(text);
+    }
     expect(rels).toContain('https://example.com');
+    for (const href of ['/relative', '#local', 'chapter.html', './guide.html', '../up.html', '?mode=read']) {
+      expect(rels).not.toContain(href);
+    }
   });
 
   it('writes semantic EPUB tables, links, original text, and figure accessibility/rights', async () => {
@@ -241,6 +304,12 @@ describe('Phase 3 DOCX/PDF/EPUB semantic exports', () => {
     const table = await epubZip.file('OEBPS/chapter-2.xhtml').async('string');
     const figure = await epubZip.file('OEBPS/chapter-3.xhtml').async('string');
     expect(book).toContain('<a href="https://example.com">link</a>');
+    for (const text of ['Root words', 'Fragment words', 'Relative words', 'Dot words', 'Parent words', 'Query words']) {
+      expect(book).toContain(text);
+    }
+    for (const href of ['/relative', '#local', 'chapter.html', './guide.html', '../up.html', '?mode=read']) {
+      expect(book).not.toContain(`href="${href}"`);
+    }
     expect(book).toContain('<sup>up</sup>');
     expect(book).toContain('<sub>down</sub>');
     expect(book).toContain('<mark>highlight</mark>');
@@ -258,6 +327,22 @@ describe('Phase 3 DOCX/PDF/EPUB semantic exports', () => {
     expect(figure).toContain('CC BY 4.0');
     expect(figure).toContain('https://example.com/license');
     expect(figure).toContain('data-asset-id="asset-figure-1"');
+    expect(figure).toContain('alt="Second alternative"');
+    expect(figure).toContain('Second caption');
+    expect(figure).toContain('Second creator');
+    expect(figure).toContain('Second permission');
+    expect(figure).toContain('Image not embedded');
+    expect(figure).toContain('Alternative text: WebP alternative');
+    expect(figure).toContain('WebP caption');
+    expect(figure).toContain('WebP creator');
+    expect(figure).toContain('Alternative text: Missing alternative');
+    expect(figure).toContain('Missing caption');
+    expect(figure).toContain('Missing creator');
+    expect(figure).not.toContain('alt="WebP alternative"');
+    expect(figure).not.toContain('alt="Missing alternative"');
+    const opf = await epubZip.file('OEBPS/content.opf').async('string');
+    expect(opf).not.toContain('image/webp');
+    expect(opf).not.toContain('missing-phase3-image');
   });
 
   it('generates a real PDF with an external link annotation and readable cover fallback', () => {
@@ -266,6 +351,23 @@ describe('Phase 3 DOCX/PDF/EPUB semantic exports', () => {
     expect(pdfBuffer.length).toBeGreaterThan(5000);
     expect(raw).toContain('/URI');
     expect(raw).toContain('https://example.com');
+    const text = decodedPdfText(pdfBuffer);
+    for (const words of ['Root words', 'Fragment words', 'Relative words', 'Dot words', 'Parent words', 'Query words']) {
+      expect(text).toContain(words);
+    }
+    for (const href of ['/relative', '#local', 'chapter.html', './guide.html', '../up.html', '?mode=read']) {
+      expect(raw).not.toContain(href);
+    }
+    expect(text).toContain('Second caption');
+    expect(text).toContain('Alternative text: Second alternative');
+    expect(text).toContain('Second creator');
+    expect(text).toContain('Image not embedded');
+    expect(text).toContain('Alternative text: WebP alternative');
+    expect(text).toContain('WebP caption');
+    expect(text).toContain('WebP creator');
+    expect(text).toContain('Alternative text: Missing alternative');
+    expect(text).toContain('Missing caption');
+    expect(text).toContain('Missing creator');
   });
 });
 

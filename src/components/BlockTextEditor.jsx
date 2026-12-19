@@ -15,6 +15,7 @@ import {
 import { executeRichTextCommand, saveEditorSelection } from '../utils/richTextCommands';
 import { normalizeBlockStyle, sanitizeLinkHref } from '../../shared/semanticSchema.mjs';
 import BlockStyleInspector from './BlockStyleInspector';
+import BlockPropertiesInspector, { getBlockPropertyDraft } from './BlockPropertiesInspector';
 import FormatCapabilityMatrix from './FormatCapabilityMatrix';
 import useDialogFocus from '../utils/useDialogFocus';
 
@@ -27,6 +28,17 @@ const FIT_COLORS = {
   nearFull: '#F59E0B',
   over: '#FB7185'
 };
+
+function propertyTextFor(type, props = {}) {
+  if (type === 'quote') return props.attribution || '';
+  if (type === 'callout') return props.title || '';
+  return '';
+}
+
+function propertyWordCount(type, props) {
+  const text = richHtmlToPlainText(String(propertyTextFor(type, props) || '')).trim();
+  return text ? text.split(/\s+/).length : 0;
+}
 
 /**
  * The one professional editor for every text block on a template page.
@@ -63,7 +75,8 @@ export default function BlockTextEditor({
   const tools = safeRule.tools || {};
 
   const initialPlain = isPlain ? String(value || '') : richHtmlToPlainText(value || '');
-  const initialWords = initialPlain.split(/\s+/).filter(Boolean).length;
+  const initialWords = initialPlain.split(/\s+/).filter(Boolean).length
+    + propertyWordCount(semanticBlock?.type, semanticBlock?.props);
 
   const [plainDraft, setPlainDraft] = useState(initialPlain);
   const [stats, setStats] = useState(() => getRichTextStats(isPlain ? plainTextToRichHtml(initialPlain) : String(value || '')));
@@ -75,14 +88,18 @@ export default function BlockTextEditor({
   const [showLinkInput, setShowLinkInput] = useState(false);
   const [styleDraft, setStyleDraft] = useState(() => normalizeBlockStyle(semanticBlock?.style));
   const [styleTouched, setStyleTouched] = useState(false);
+  const [propsDraft, setPropsDraft] = useState(() => getBlockPropertyDraft(semanticBlock));
+  const [propsTouched, setPropsTouched] = useState(false);
   const editorRef = useRef(null);
   const selectionRef = useRef(null);
   const initialHtmlRef = useRef(isPlain ? '' : normalizeRichHtml(value || ''));
   const dialogRef = useDialogFocus(open, () => { if (!aiBusy) onCancel?.(); });
 
-  const wordCount = isPlain
+  const propertyWords = propertyWordCount(semanticBlock?.type, propsDraft);
+  const wordCount = (isPlain
     ? plainDraft.split(/\s+/).filter(Boolean).length
-    : stats.words;
+    : stats.words) + propertyWords;
+  const textWordBudget = Math.max(0, safeRule.maxWords - propertyWords);
   const fit = useMemo(() => getFitStatus(wordCount, safeRule), [wordCount, safeRule]);
   const overLimit = wordCount > safeRule.maxWords;
   // Legacy text that already overflows may be closed or improved, but the
@@ -145,7 +162,7 @@ export default function BlockTextEditor({
     }
     setLinkDraft('');
     setShowLinkInput(false);
-    setNotice('Link added. Its destination is preserved in supported exports; same-page links use the stated DOCX/PDF fallback.');
+    setNotice('Link added. Absolute web/email destinations are preserved in supported exports; relative, query, fragment, and root-relative links use the stated publication fallbacks.');
   };
 
   const handlePaste = (event) => {
@@ -155,7 +172,7 @@ export default function BlockTextEditor({
     event.preventDefault();
     let insertion = pastedHtml ? sanitizeRichHtml(pastedHtml) : plainTextToRichHtml(pastedText);
     const insertionWords = countRichTextWords(insertion);
-    const remaining = safeRule.maxWords - countRichTextWords(readRichDraft());
+    const remaining = safeRule.maxWords - wordCount;
     if (insertionWords > remaining) {
       insertion = remaining > 0 ? trimRichHtmlToWordLimit(insertion, remaining) : '';
       setNotice(remaining > 0
@@ -175,23 +192,26 @@ export default function BlockTextEditor({
     if (pasteWords + wordCount <= safeRule.maxWords) return;
     event.preventDefault();
     const remaining = Math.max(0, safeRule.maxWords - wordCount);
-    const trimmed = trimPlainTextToWordLimit(pasted, Math.max(1, remaining));
+    const trimmed = remaining > 0 ? trimPlainTextToWordLimit(pasted, remaining) : '';
     setPlainDraft((previous) => `${previous} ${trimmed}`.replace(/\s+/g, safeRule.singleLine ? ' ' : '\n').trim());
     setNotice(`That paste was shortened to fit this space (maximum ${safeRule.maxWords} words).`);
   };
 
   const handleTrimToFit = () => {
     if (isPlain) {
-      setPlainDraft((previous) => trimPlainTextToWordLimit(previous, safeRule.maxWords));
+      setPlainDraft((previous) => textWordBudget > 0 ? trimPlainTextToWordLimit(previous, textWordBudget) : '');
     } else {
-      setRichDraft(trimRichHtmlToWordLimit(readRichDraft(), safeRule.maxWords));
+      setRichDraft(textWordBudget > 0 ? trimRichHtmlToWordLimit(readRichDraft(), textWordBudget) : '');
     }
     setNotice(`Trimmed to the ${safeRule.maxWords}-word space for this block. Read it through before pressing Done.`);
   };
 
   const handleDone = () => {
     if (!canDone) return;
-    const semantic = styleTouched ? { style: styleDraft } : undefined;
+    const semantic = styleTouched || propsTouched ? {
+      ...(styleTouched ? { style: styleDraft } : {}),
+      ...(propsTouched ? { props: propsDraft } : {})
+    } : undefined;
     if (isPlain) {
       const cleaned = safeRule.singleLine
         ? plainDraft.replace(/\s+/g, ' ').trim()
@@ -207,25 +227,35 @@ export default function BlockTextEditor({
     setStyleDraft(nextStyle);
   };
 
+  const updateProps = (nextProps) => {
+    setPropsTouched(true);
+    setPropsDraft(nextProps);
+  };
+
   const runAi = async (action) => {
     setAiBusy(action);
     setAiError('');
     setAiResult(null);
     try {
       const draftText = currentDraftText();
+      if (textWordBudget < 1) {
+        setAiError('Block properties use the full word budget. Shorten the attribution or callout heading before using writing help.');
+        return;
+      }
+      const textWordLimit = textWordBudget;
       let prompt;
       if (action === 'write') {
         prompt = buildAiFieldPrompt({
           ...aiContext,
           fieldLabel,
-          maxWords: safeRule.maxWords,
-          idealMinWords: safeRule.idealMinWords,
+          maxWords: textWordLimit,
+          idealMinWords: Math.min(safeRule.idealMinWords, textWordLimit),
           currentText: draftText
         });
       } else {
         const instructions = {
           improve: 'Improve the wording: clearer, more polished, same meaning and same facts. Do not add new facts, names, dates, or claims.',
-          shorten: `Shorten the text to between ${safeRule.idealMinWords} and ${safeRule.maxWords} words so it fits its space on the page. Keep the most important points and natural sentence endings.`,
+          shorten: `Shorten the text to between ${Math.min(safeRule.idealMinWords, textWordLimit)} and ${textWordLimit} words so it fits its space on the page. Keep the most important points and natural sentence endings.`,
           grammar: 'Fix spelling, grammar, and punctuation only. Keep the author’s words, voice, and order wherever they are already correct.'
         }[action];
         prompt = [
@@ -233,7 +263,7 @@ export default function BlockTextEditor({
           `Page block: ${fieldLabel} (${safeRule.formatLabel})`,
           `Block guidance: ${safeRule.guidance}`,
           `Task: ${instructions}`,
-          `Hard limit: no more than ${safeRule.maxWords} words.`,
+          `Hard limit: no more than ${textWordLimit} words.`,
           'Return only the revised text — no label, explanation, or Markdown fence.',
           '',
           'Text to revise:',
@@ -242,7 +272,7 @@ export default function BlockTextEditor({
       }
       const data = await apiRequest('/api/ai/generate', {
         method: 'POST',
-        body: { prompt, maxWords: safeRule.maxWords }
+        body: { prompt, maxWords: textWordLimit }
       });
       setAiResult(data);
     } catch (error) {
@@ -254,7 +284,7 @@ export default function BlockTextEditor({
 
   const applyAiResult = (mode) => {
     if (!aiResult?.text) return;
-    const text = trimPlainTextToWordLimit(aiResult.text, safeRule.maxWords);
+    const text = textWordBudget > 0 ? trimPlainTextToWordLimit(aiResult.text, textWordBudget) : '';
     if (isPlain) {
       setPlainDraft(mode === 'append' ? `${plainDraft} ${text}`.trim() : text);
     } else if (mode === 'append') {
@@ -446,9 +476,19 @@ export default function BlockTextEditor({
 
           {semanticBlock && (
             <>
+              <BlockPropertiesInspector
+                block={semanticBlock}
+                value={propsDraft}
+                onChange={updateProps}
+                idPrefix={`block-props-${semanticBlock.id}`}
+              />
               <BlockStyleInspector value={styleDraft} onChange={updateStyle} idPrefix={`block-style-${semanticBlock.id}`} />
               <FormatCapabilityMatrix
-                block={{ ...semanticBlock, style: styleDraft }}
+                block={{
+                  ...semanticBlock,
+                  props: { ...(semanticBlock.props || {}), ...propsDraft },
+                  style: styleDraft
+                }}
                 inlineHtml={isPlain ? plainTextToRichHtml(plainDraft) : readRichDraft()}
               />
             </>
@@ -533,7 +573,7 @@ export default function BlockTextEditor({
               <div className="mt-3 space-y-2 rounded-xl border border-amber-300 bg-white p-3 dark:border-amber-800 dark:bg-[#211D17]">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold text-stone-500 dark:text-stone-400">
                   <span>Suggestion · {aiResult.providerName} · {aiResult.model}</span>
-                  <span>{aiResult.wordCount} / {safeRule.maxWords} words</span>
+                  <span>{aiResult.wordCount} / {textWordBudget} text words · properties use {propertyWords}</span>
                 </div>
                 <p className="max-h-40 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed text-stone-800 dark:text-stone-100" style={{ fontFamily: 'Georgia, serif' }}>{aiResult.text}</p>
                 <div className="flex flex-wrap gap-2">

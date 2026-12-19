@@ -1,4 +1,4 @@
-import { sanitizeLinkHref } from './semanticSchema.mjs';
+import { isStandalonePublicationHref, sanitizeLinkHref } from './semanticSchema.mjs';
 
 const ALLOWED_TAGS = new Set([
   'p', 'br', 'div', 'strong', 'b', 'em', 'i', 'u', 's', 'strike', 'del',
@@ -111,7 +111,7 @@ function sanitizeImageSrc(value = '') {
 /** Sanitize the validated canonical renderer's interchange HTML, including
  * semantic tables/figures and approved block styles. This is not the inline
  * editor sanitizer; author inline HTML still goes through sanitizeRichHtml. */
-export function sanitizeSemanticHtml(value = '') {
+export function sanitizeSemanticHtml(value = '', { linkPolicy = 'web' } = {}) {
   let html = String(value || '')
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<(script|style|iframe|object|embed|svg|math)[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
@@ -132,7 +132,13 @@ export function sanitizeSemanticHtml(value = '') {
     const attributes = String(rawAttributes || '');
     const readAttribute = (attribute) => decodeAttributeValue(attributes.match(new RegExp(`(?:^|\\s)${attribute}\\s*=\\s*(["'])(.*?)\\1`, 'i'))?.[2] || '');
     const safeStyle = sanitizeSemanticStyle(readAttribute('style'));
-    const safeHref = name === 'a' ? sanitizeLinkHref(readAttribute('href')) : '';
+    const sanitizedHref = name === 'a' ? sanitizeLinkHref(readAttribute('href')) : '';
+    // Relative, query, web-root, and fragment links can be meaningful in the
+    // browser but need a separate mapping inside a standalone publication.
+    // Publication export keeps their text and removes only the unresolved href.
+    const safeHref = linkPolicy === 'publication' && !isStandalonePublicationHref(sanitizedHref)
+      ? ''
+      : sanitizedHref;
     const safeSrc = name === 'img' ? sanitizeImageSrc(readAttribute('src')) : '';
     if (name === 'a' && !safeHref) return '';
     if (name === 'img' && !safeSrc) return '';

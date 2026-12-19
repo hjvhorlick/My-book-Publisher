@@ -514,7 +514,18 @@ export function canonicalChapterToLegacy(canonical, baseChapter = null) {
       { contentHtml: sourceFirst.contentHtml, structuredData: sourceFirst.structuredData },
       { contentHtml: nextFirst.contentHtml, structuredData: nextFirst.structuredData }
     );
-    if (firstChanged) Object.assign(nextRoot, cloneJson(nextFirst.structuredData));
+    if (firstChanged) {
+      // Object.assign alone revives an explicitly deleted root field from the
+      // old snapshot. Compare against the previous merged first-page data so
+      // canonical deletions propagate while unknown retained keys still merge.
+      const previousFirstData = canonical.pages?.[0]?.compatibility?.structuredData
+        || sourceFirst?.structuredData
+        || {};
+      for (const key of Object.keys(previousFirstData)) {
+        if (!hasOwn(nextFirst.structuredData, key)) delete nextRoot[key];
+      }
+      Object.assign(nextRoot, cloneJson(nextFirst.structuredData));
+    }
     nextRoot.pages = nextPages;
   }
   const result = {
@@ -643,9 +654,15 @@ export function canonicalBlocksToHtml(page) {
     const text = inlineNodesToHtml(block.children || []) || escapeHtml(textValueForInline(value));
     switch (block.type) {
       case 'heading': return `<h${Math.max(1, Math.min(4, Number(block.props?.level) || 2))}>${text}</h${Math.max(1, Math.min(4, Number(block.props?.level) || 2))}>`;
-      case 'quote': return `<blockquote>${text}</blockquote>`;
-      case 'list': return `<ul>${String(text).split('\n').filter(Boolean).map((item) => `<li>${item}</li>`).join('')}</ul>`;
-      case 'callout': return `<aside>${block.props?.title ? `<strong>${escapeHtml(block.props.title)}</strong>` : ''}${text}</aside>`;
+      case 'quote': return `<blockquote>${text}${block.props?.attribution ? `<br /><span class="quote-attribution">— ${escapeHtml(block.props.attribution)}</span>` : ''}</blockquote>`;
+      case 'list': {
+        const tag = block.props?.ordered ? 'ol' : 'ul';
+        return `<${tag}>${String(text).split('\n').filter(Boolean).map((item) => `<li>${item}</li>`).join('')}</${tag}>`;
+      }
+      case 'callout': {
+        const tone = ['note', 'tip', 'warning'].includes(block.props?.tone) ? ` class="callout-tone-${block.props.tone}"` : '';
+        return `<aside${tone}>${block.props?.title ? `<strong>${escapeHtml(block.props.title)}</strong>` : ''}${text}</aside>`;
+      }
       case 'figure': {
         const figureValue = isObject(value) ? value : {};
         const src = block.props?.src || block.props?.imageUrl || figureValue.imageUrl || figureValue.photoUrl || figureValue.dataUrl || figureValue.fileUrl || figureValue.url || (typeof value === 'string' ? value : '');

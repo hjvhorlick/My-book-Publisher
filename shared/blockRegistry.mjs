@@ -1,7 +1,7 @@
 import {
-  normalizeTable,
   sanitizeLinkHref,
   validateBlockStyle,
+  validateFigure,
   validateTable
 } from './semanticSchema.mjs';
 
@@ -97,7 +97,7 @@ export const BLOCK_REGISTRY = Object.freeze({
       { key: 'nodes', label: 'Nodes', input: 'diagram' },
       { key: 'textAlternative', label: 'Text alternative', input: 'richText' }
     ],
-    capabilities: capabilities({ docx: false, pdf: false, epub: false })
+    capabilities: capabilities({ screen: false, inspector: false, docx: false, pdf: false, epub: false })
   }),
   productionNote: definition('Production note', 'productionNote', { text: '' }, {
     inspectorSchema: [{ key: 'text', label: 'Private production note', input: 'richText' }],
@@ -132,7 +132,9 @@ export const CATEGORY_BLOCK_FIELDS = Object.freeze({
     field('chefNotes', 'callout', 'Chef’s note', 'note'),
     field('pairingSuggestion', 'paragraph', 'Pairing suggestion', 'note'),
     field('photoUrl', 'figure', 'Recipe photograph', 'hero', { valueType: 'image' }),
-    field('photoCaption', 'figure', 'Recipe photograph caption', 'caption')
+    // This legacy field contains caption text, not an image URL. Keeping it as
+    // a figure made the canonical projection mistake the caption for a src.
+    field('photoCaption', 'paragraph', 'Recipe photograph caption', 'caption', { valueType: 'text' })
   ],
   magazine: [
     field('kicker', 'heading', 'Feature kicker', 'kicker', { valueType: 'text' }),
@@ -240,6 +242,50 @@ export function validateInlineNode(inline, path = '$.children[]') {
   return { errors, warnings };
 }
 
+const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value || {}, key);
+
+function validateKnownBlockProps(block, path) {
+  const errors = [];
+  const warnings = [];
+  const props = block.props || {};
+  const stringProp = (key) => {
+    if (props[key] !== undefined && typeof props[key] !== 'string') errors.push(`${path}.props.${key} must be a string.`);
+  };
+  if (block.type === 'heading' && props.level !== undefined
+    && (!Number.isInteger(props.level) || props.level < 1 || props.level > 4)) {
+    errors.push(`${path}.props.level must be an integer from 1 to 4.`);
+  }
+  if (block.type === 'list' && props.ordered !== undefined && typeof props.ordered !== 'boolean') {
+    errors.push(`${path}.props.ordered must be a boolean.`);
+  }
+  if (block.type === 'quote') stringProp('attribution');
+  if (block.type === 'callout') {
+    stringProp('title');
+    if (props.tone !== undefined && !['note', 'tip', 'warning'].includes(props.tone)) {
+      errors.push(`${path}.props.tone must be note, tip, or warning.`);
+    }
+  }
+  if (block.type === 'diagram') {
+    stringProp('textAlternative');
+    for (const key of ['nodes', 'connectors']) {
+      if (props[key] !== undefined && !Array.isArray(props[key])) errors.push(`${path}.props.${key} must be an array.`);
+    }
+    for (const [index, node] of (Array.isArray(props.nodes) ? props.nodes : []).entries()) {
+      if (!isObject(node)) errors.push(`${path}.props.nodes[${index}] must be an object.`);
+    }
+    if (props.semanticFormatVersion && !String(props.textAlternative || '').trim()
+      && !(Array.isArray(props.value) ? props.value : []).length) {
+      warnings.push(`${path}.props needs a text alternative or readable node text for accessible export.`);
+    }
+  }
+  return { errors, warnings };
+}
+
+function canonicalFigureItemShape(item) {
+  return isObject(item) && hasOwn(item, 'sourceAssetId') && hasOwn(item, 'src') && hasOwn(item, 'rights');
+}
+
 export function validateBlock(block, path = '$.blocks[]') {
   const errors = [];
   const warnings = [];
@@ -264,17 +310,39 @@ export function validateBlock(block, path = '$.blocks[]') {
     errors.push(...styleResult.errors);
     warnings.push(...styleResult.warnings);
   }
+  if (isObject(block.props)) {
+    const knownProps = validateKnownBlockProps(block, path);
+    errors.push(...knownProps.errors);
+    warnings.push(...knownProps.warnings);
+  }
   if (block.type === 'table' && block.props?.semanticFormatVersion) {
-    const tableResult = validateTable(block.props.value || normalizeTable(block.props), `${path}.props`);
-    errors.push(...tableResult.errors);
-    warnings.push(...tableResult.warnings);
+    const tableValue = block.props.value !== undefined ? block.props.value : block.props;
+    if (!isObject(tableValue)) {
+      errors.push(`${path}.props.value must be a table object.`);
+    } else {
+      for (const key of ['headers', 'rows']) {
+        if (tableValue[key] !== undefined && !Array.isArray(tableValue[key])) errors.push(`${path}.props.${key} must be an array.`);
+      }
+      for (const [index, row] of (Array.isArray(tableValue.rows) ? tableValue.rows : []).entries()) {
+        if (!Array.isArray(row)) errors.push(`${path}.props.rows[${index}] must be an array.`);
+      }
+      const tableResult = validateTable(tableValue, `${path}.props`);
+      errors.push(...tableResult.errors);
+      warnings.push(...tableResult.warnings);
+    }
   }
   if (block.type === 'figure' && block.props?.semanticFormatVersion) {
-    const figures = Array.isArray(block.props.value) ? block.props.value : [block.props.value || block.props];
+    const value = block.props.value;
+    const figures = Array.isArray(value) ? value : [value];
     figures.forEach((figure, index) => {
-      const src = typeof figure === 'string' ? figure : figure?.src || figure?.imageUrl || block.props.src;
-      const alt = typeof figure === 'object' ? figure?.alt || figure?.altText || block.props.alt : block.props.alt;
-      if (src && !String(alt || '').trim()) warnings.push(`${path}.props figure ${index + 1} needs alternative text for accessible export.`);
+      const raw = isObject(figure)
+        ? { ...block.props, ...figure }
+        : { ...block.props, src: typeof figure === 'string' ? figure : (block.props.src || '') };
+      const figureResult = validateFigure(raw, `${path}.props.value[${index}]`, {
+        canonicalShape: canonicalFigureItemShape(figure)
+      });
+      errors.push(...figureResult.errors);
+      warnings.push(...figureResult.warnings);
     });
   }
   if (block.assetRefs !== undefined && !Array.isArray(block.assetRefs)) errors.push(`${path}.assetRefs must be an array.`);
@@ -298,6 +366,14 @@ export function validateBlock(block, path = '$.blocks[]') {
 export function blockCapabilityNotice(block, format) {
   const descriptor = getBlockDefinition(block?.type);
   if (!descriptor) return `Unknown ${block?.type || 'block'} content is preserved; ${format} uses the legacy fallback.`;
+  if (block?.type === 'diagram' && ['screen', 'inspector'].includes(format)) {
+    return 'Diagram structure is retained in canonical JSON; no active template screen renderer or structure inspector is available in this phase.';
+  }
+  if (block?.type === 'productionNote' || block?.compatibility?.private) {
+    return format === 'json'
+      ? 'Private production notes are preserved in canonical JSON.'
+      : 'Private production notes are intentionally excluded from this format.';
+  }
   return descriptor.capabilities[format]
     ? `${descriptor.accessibleLabel} supports ${format}.`
     : `${descriptor.accessibleLabel} uses a readable legacy fallback for ${format}.`;
