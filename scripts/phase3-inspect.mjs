@@ -68,7 +68,9 @@ const extracted = await mammoth.extractRawText({ buffer: docxBuffer });
 const docxMarkers = [
   'Real cover words', 'Readable', 'bold', 'strike', 'Comparison caption',
   'Semantic header cells', 'Two plans compared by benefit', 'Accessible caption',
-  'A. Photographer', 'https://example.com/license'
+  'A. Photographer', 'https://example.com/license', 'Root words', 'Fragment words',
+  'Second caption', 'Second creator', 'Image not embedded', 'WebP alternative',
+  'WebP caption', 'WebP creator', 'Missing alternative', 'Missing caption', 'Missing creator'
 ];
 const missingDocxMarkers = docxMarkers.filter((marker) => !extracted.value.includes(marker));
 check('DOCX independent Mammoth text extraction retains authored content and fallbacks', missingDocxMarkers.length === 0, {
@@ -135,10 +137,23 @@ const epubText = await Promise.all(Object.keys(epub.files).filter((name) => name
 const epubMarkers = [
   'Real cover words', 'Readable', '<sup>up</sup>', '<sub>down</sub>', '<mark>highlight</mark>',
   'Comparison caption', 'Semantic header cells', 'Two plans compared by benefit',
-  'alt="Accessible alternative"', 'Accessible caption', 'A. Photographer', 'https://example.com/license'
+  'alt="Accessible alternative"', 'Accessible caption', 'A. Photographer', 'https://example.com/license',
+  'Root words', 'Fragment words', 'alt="Second alternative"', 'Second caption', 'Second creator',
+  'Image not embedded', 'Alternative text: WebP alternative', 'WebP caption', 'WebP creator',
+  'Alternative text: Missing alternative', 'Missing caption', 'Missing creator'
 ];
 const missingEpubMarkers = epubMarkers.filter((marker) => !epubText.includes(marker));
-check('EPUB authored semantics, figure alternatives, and rights remain present', missingEpubMarkers.length === 0, missingEpubMarkers);
+const opfText = await epub.file('OEBPS/content.opf').async('string');
+const invalidFallbackResources = [
+  epubText.includes('href="/relative"') ? 'root-relative href' : '',
+  epubText.includes('href="#local"') ? 'unresolved fragment href' : '',
+  epubText.includes('alt="WebP alternative"') ? 'WebP embedded without fallback' : '',
+  epubText.includes('alt="Missing alternative"') ? 'missing image embedded' : '',
+  opfText.includes('image/webp') ? 'WebP manifest resource' : ''
+].filter(Boolean);
+check('EPUB authored semantics, figure alternatives, rights, and readable fallbacks remain present',
+  missingEpubMarkers.length === 0 && invalidFallbackResources.length === 0,
+  { missingMarkers: missingEpubMarkers, invalidFallbackResources });
 
 // PDF: decode Flate streams and inspect text-showing content, not just the header.
 const pdfBuffer = fs.readFileSync(paths.pdf);
@@ -177,7 +192,10 @@ check('PDF header and external link annotation are present', rawPdf.startsWith('
 const pdfMarkers = [
   'Real cover words', 'Readable', 'bold', 'strike', 'Comparison caption',
   'Semantic header cells', 'Two plans compared by benefit', 'Accessible caption',
-  'Alternative text: Accessible alternative', 'A. Photographer'
+  'Alternative text: Accessible alternative', 'A. Photographer', 'Root words', 'Fragment words',
+  'Second caption', 'Alternative text: Second alternative', 'Second creator', 'Image not embedded',
+  'Alternative text: WebP alternative', 'WebP caption', 'WebP creator',
+  'Alternative text: Missing alternative', 'Missing caption', 'Missing creator'
 ];
 const missingPdfMarkers = pdfMarkers.filter((marker) => !pdfText.includes(marker));
 check('PDF decoded content retains authored words, table text, and readable figure fallbacks', missingPdfMarkers.length === 0, missingPdfMarkers);

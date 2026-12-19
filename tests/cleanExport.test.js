@@ -11,7 +11,7 @@ const { collectChapterImages, getImageDimensions, isPngReadable } = require('../
 
 // A genuinely valid 8×8 RGB PNG.
 const VALID_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4UaGBFTEMLQkAUtVaAV8W4QQAAAAASUVORK5CYII=';
-// Same shape, corrupted IDAT — must be skipped, never crash an export.
+// Same shape, corrupted IDAT — pixels must be skipped without crashing; readable fallback text remains.
 const BROKEN_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
 
 const parseBuffer = (response, callback) => {
@@ -99,7 +99,9 @@ describe('published exports: clean documents with words, images, page numbers, I
     const zip = await JSZip.loadAsync(res.body);
     const documentXml = await zip.file('word/document.xml').async('string');
     const media = Object.keys(zip.files).filter((name) => name.startsWith('word/media/') && !name.endsWith('/'));
-    expect(media).toHaveLength(1); // the broken PNG is skipped, not embedded
+    expect(media).toHaveLength(1); // the broken PNG is not embedded
+    expect(documentXml).toContain('Image not embedded');
+    expect(documentXml).toContain('Broken plate');
     expect(documentXml).toContain('w:anchor="chapter-1"');
     expect(documentXml).toContain('w:bookmarkStart');
     expect(documentXml).toContain('chapter-1');
@@ -128,6 +130,8 @@ describe('published exports: clean documents with words, images, page numbers, I
     const indexXhtml = await zip.file('OEBPS/index-toc.xhtml').async('string');
     expect(chapterXhtml).toContain('<img src="images/page-photo-1.png"');
     expect(chapterXhtml).toContain('<figcaption>Lina waves at dawn — Lantern Bay</figcaption>');
+    expect(chapterXhtml).toContain('Image not embedded');
+    expect(chapterXhtml).toContain('Broken plate');
     expect(chapterXhtml).toContain('lighthouse blinked awake');
     expect(chapterXhtml).not.toContain('SECRET_PRODUCTION_NOTE');
     expect(indexXhtml).toContain('href="chapter-1.xhtml#start-chapter-1"');

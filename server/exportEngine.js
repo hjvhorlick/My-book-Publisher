@@ -31,8 +31,8 @@ const {
 const PDFDocument = require('pdfkit');
 const JSZip = require('jszip');
 const { sanitizeRichHtmlServer, sanitizeSemanticHtml } = require('./db');
-const { blockStyleFromCss, sanitizeLinkHref } = require('../shared/semanticSchema.mjs');
-const { collectCanonicalPageImages } = require('../shared/semanticFormatting.mjs');
+const { blockStyleFromCss, isStandalonePublicationHref, sanitizeLinkHref } = require('../shared/semanticSchema.mjs');
+const { collectCanonicalPageImages, canonicalPageHasSemanticFigures } = require('../shared/semanticFormatting.mjs');
 
 const TRIM_DIMENSIONS_INCHES = {
   '5x8': { width: 5, height: 8, label: '5" × 8" (127 × 203 mm)' },
@@ -77,12 +77,16 @@ function enrichSinglePageHtmlForExport(ch) {
   }
   const sectionType = ch.sectionType || ch.section_type || 'chapter';
   const baseHtml = ch.contentHtml ?? ch.content_html ?? '';
+  const hasSemanticField = (...fields) => fields.some((field) => (
+    String(baseHtml).includes(`data-block-field="${field}"`) || String(baseHtml).includes(`data-block-field='${field}'`)
+  ));
+  const hasSemanticFigures = canonicalPageHasSemanticFigures(ch.canonicalPage || ch.canonicalData?.pages?.[0]);
 
   if (!sd || Object.keys(sd).length === 0) return baseHtml;
 
   const extra = [];
   if (sectionType === 'recipe') {
-    if (sd.headnote && !baseHtml.includes(sd.headnote)) {
+    if (sd.headnote && !hasSemanticField('headnote') && !baseHtml.includes(sd.headnote)) {
       extra.push(`<p><em>${sd.headnote}</em></p>`);
     }
     const meta = [
@@ -95,29 +99,29 @@ function enrichSinglePageHtmlForExport(ch) {
     if (meta.length > 0 && !baseHtml.includes('Prep:')) {
       extra.push(`<p><strong>${meta.join(' • ')}</strong></p>`);
     }
-    if (Array.isArray(sd.ingredients) && sd.ingredients.length > 0 && !baseHtml.includes('Ingredients')) {
+    if (Array.isArray(sd.ingredients) && sd.ingredients.length > 0 && !hasSemanticField('ingredientsHtml', 'ingredients') && !baseHtml.includes('Ingredients')) {
       extra.push(`<h2>Ingredients</h2>`);
       sd.ingredients.forEach(ing => {
         extra.push(`<li><strong>${[ing.quantity, ing.unit].filter(Boolean).join(' ')}</strong> ${ing.item || ''}</li>`);
       });
     }
-    if (Array.isArray(sd.steps) && sd.steps.length > 0 && !baseHtml.includes('Preparation')) {
+    if (Array.isArray(sd.steps) && sd.steps.length > 0 && !hasSemanticField('stepsHtml', 'steps') && !baseHtml.includes('Preparation')) {
       extra.push(`<h2>Preparation Steps</h2>`);
       sd.steps.forEach((step, idx) => {
         extra.push(`<p><strong>Step ${idx + 1}:</strong> ${step}</p>`);
       });
     }
-    if (sd.chefNotes && !baseHtml.includes(sd.chefNotes)) {
+    if (sd.chefNotes && !hasSemanticField('chefNotes') && !baseHtml.includes(sd.chefNotes)) {
       extra.push(`<blockquote>Chef’s Note: ${sd.chefNotes}</blockquote>`);
     }
     return extra.length > 0 ? `${extra.join('\n')}\n${baseHtml}` : baseHtml;
   }
 
   if (sectionType === 'magazine_article') {
-    if (sd.kicker) extra.push(`<p><strong>${sd.kicker}</strong></p>`);
-    if (sd.byline) extra.push(`<p><em>${sd.byline}</em></p>`);
-    if (sd.pullQuote && !baseHtml.includes(sd.pullQuote)) extra.push(`<blockquote>${sd.pullQuote}</blockquote>`);
-    if (Array.isArray(sd.sidebarItems) && sd.sidebarItems.length > 0) {
+    if (sd.kicker && !hasSemanticField('kicker') && !baseHtml.includes(sd.kicker)) extra.push(`<p><strong>${sd.kicker}</strong></p>`);
+    if (sd.byline && !hasSemanticField('byline') && !baseHtml.includes(sd.byline)) extra.push(`<p><em>${sd.byline}</em></p>`);
+    if (sd.pullQuote && !hasSemanticField('pullQuote') && !baseHtml.includes(sd.pullQuote)) extra.push(`<blockquote>${sd.pullQuote}</blockquote>`);
+    if (Array.isArray(sd.sidebarItems) && sd.sidebarItems.length > 0 && !hasSemanticField('sidebarContent', 'sidebarItems')) {
       extra.push(`<h3>${sd.sidebarTitle || 'Sidebar Dossier'}</h3>`);
       sd.sidebarItems.forEach(item => extra.push(`<li>${item}</li>`));
     }
@@ -125,10 +129,10 @@ function enrichSinglePageHtmlForExport(ch) {
   }
 
   if (sectionType === 'informational_unit') {
-    if ((sd.calloutTitle || sd.calloutBody) && !(sd.calloutBody && baseHtml.includes(sd.calloutBody))) {
+    if ((sd.calloutTitle || sd.calloutBody) && !hasSemanticField('calloutTitle', 'calloutBody') && !(sd.calloutBody && baseHtml.includes(sd.calloutBody))) {
       extra.push(`<blockquote><strong>${sd.calloutType || 'Callout'}: ${sd.calloutTitle || ''}</strong> — ${sd.calloutBody || ''}</blockquote>`);
     }
-    if (sd.dataTable && Array.isArray(sd.dataTable.rows)) {
+    if (sd.dataTable && Array.isArray(sd.dataTable.rows) && !hasSemanticField('dataTable', 'referenceTable')) {
       extra.push(`<h3>${sd.dataTable.caption || 'Reference Data Table'}</h3>`);
       if (Array.isArray(sd.dataTable.headers)) {
         extra.push(`<p><strong>${sd.dataTable.headers.join(' | ')}</strong></p>`);
@@ -137,7 +141,7 @@ function enrichSinglePageHtmlForExport(ch) {
         if (Array.isArray(row)) extra.push(`<li>${row.join(' — ')}</li>`);
       });
     }
-    if (Array.isArray(sd.keyTerms) && sd.keyTerms.length > 0) {
+    if (Array.isArray(sd.keyTerms) && sd.keyTerms.length > 0 && !hasSemanticField('keyTerms')) {
       extra.push(`<h3>Key Terms</h3>`);
       sd.keyTerms.forEach(kt => extra.push(`<li><strong>${kt.term}:</strong> ${kt.definition}</li>`));
     }
@@ -147,15 +151,15 @@ function enrichSinglePageHtmlForExport(ch) {
   if (sectionType === 'storybook_spread') {
     // sd.illustrationPrompt is an author/illustrator production note. It is
     // deliberately excluded from every published format.
-    if (sd.storyText && !baseHtml.includes(sd.storyText)) {
+    if (sd.storyText && !hasSemanticField('storyText', 'narrative') && !baseHtml.includes(sd.storyText)) {
       extra.push(`<p>${sd.storyText}</p>`);
     }
     return `${extra.join('\n')}\n${baseHtml}`;
   }
 
   if (sectionType === 'photo_spread') {
-    if (sd.curatorialNote && !baseHtml.includes(sd.curatorialNote)) extra.push(`<p><em>${sd.curatorialNote}</em></p>`);
-    if (Array.isArray(sd.photos)) {
+    if (sd.curatorialNote && !hasSemanticField('curatorialNote') && !baseHtml.includes(sd.curatorialNote)) extra.push(`<p><em>${sd.curatorialNote}</em></p>`);
+    if (Array.isArray(sd.photos) && !hasSemanticFigures) {
       sd.photos.forEach(p => {
         extra.push(`<p><strong>${p.title || 'Plate'}</strong> (${p.location || ''} ${p.cameraSpec ? `• ${p.cameraSpec}` : ''}) — ${p.caption || ''}</p>`);
       });
@@ -205,6 +209,7 @@ function enrichChapterHtmlForExport(ch) {
       ...ch,
       title: index === 0 ? ch.title : page?.title || '',
       contentHtml: page?.contentHtml ?? (index === 0 ? ch.contentHtml ?? ch.content_html ?? '' : ''),
+      canonicalPage: ch.canonicalData?.pages?.[index],
       structuredData: page?.structuredData && typeof page.structuredData === 'object'
         ? page.structuredData
         : {}
@@ -322,7 +327,24 @@ function parseLegacyHtmlBlocks(html = '') {
   const cleaned = String(html || '').trim();
   if (!cleaned) return blocks;
 
-  const blockRegex = /<(h1|h2|h3|h4|p|div|blockquote|li|figure)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+  const appendTextBlock = (tag, attributes, inner, overrides = {}) => {
+    const runs = parseInlineRuns(inner);
+    const plainText = runs.map((run) => run.text).join('').replace(/\s+/g, ' ').trim();
+    if (!plainText) return;
+    blocks.push({
+      type: tag,
+      text: plainText,
+      runs: runs.length > 0 ? runs : [{ text: plainText, ...emptyInlineStyle() }],
+      align: parseTextAlignment(attributes),
+      style: parseBlockStyle(attributes),
+      ...overrides
+    });
+  };
+
+  // List containers carry the ordered flag and block style. Previously the
+  // exporter consumed only their <li> children, turning numbered lists into
+  // bullets and discarding container-level semantic formatting.
+  const blockRegex = /<(h1|h2|h3|h4|p|div|blockquote|ol|ul|li|figure)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
   let match;
   let foundAny = false;
 
@@ -339,17 +361,25 @@ function parseLegacyHtmlBlocks(html = '') {
       continue;
     }
 
-    const runs = parseInlineRuns(inner);
-    const plainText = runs.map((run) => run.text).join('').replace(/\s+/g, ' ').trim();
-    if (!plainText) continue;
+    if (tag === 'ol' || tag === 'ul') {
+      const listStyle = parseBlockStyle(attributes);
+      const listAlignment = parseTextAlignment(attributes);
+      let listIndex = 0;
+      for (const item of inner.matchAll(/<li\b([^>]*)>([\s\S]*?)<\/li>/gi)) {
+        const itemAttributes = item[1] || '';
+        const itemStyle = { ...listStyle, ...parseBlockStyle(itemAttributes) };
+        appendTextBlock('li', itemAttributes, item[2], {
+          ordered: tag === 'ol',
+          listIndex,
+          align: parseTextAlignment(itemAttributes) || listAlignment,
+          style: itemStyle
+        });
+        listIndex += 1;
+      }
+      continue;
+    }
 
-    blocks.push({
-      type: tag,
-      text: plainText,
-      runs: runs.length > 0 ? runs : [{ text: plainText, ...emptyInlineStyle() }],
-      align: parseTextAlignment(attributes),
-      style: parseBlockStyle(attributes)
-    });
+    appendTextBlock(tag, attributes, inner, tag === 'li' ? { ordered: false, listIndex: 0 } : {});
   }
 
   if (!foundAny) {
@@ -541,8 +571,17 @@ function collectChapterImages(ch) {
   const images = [];
   const append = (image) => {
     const src = String(image?.src || '').trim();
-    if (!src || seen.has(src)) return;
-    seen.add(src);
+    if (!src) return;
+    // The same pixels may intentionally appear more than once with different
+    // alt text, captions, crops, or rights. Only exact compatibility duplicates
+    // are collapsed; src alone is not a figure identity.
+    const identity = JSON.stringify([
+      image?.pageIndex, image?.blockId || '', src, image?.assetId || '',
+      image?.caption || '', image?.alt || '', image?.location || '',
+      image?.crop || null, image?.rights || null
+    ]);
+    if (seen.has(identity)) return;
+    seen.add(identity);
     images.push({ ...image, src });
   };
   pages.forEach((pageData, pageIndex) => {
@@ -618,6 +657,7 @@ function getImageDimensions(buffer) {
 }
 
 const MIME_EXTENSION = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/bmp': 'bmp' };
+const EPUB_EMBEDDABLE_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif']);
 const EXTENSION_MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' };
 
 async function resolveImageBuffer(src) {
@@ -682,13 +722,16 @@ function isPngReadable(buffer) {
 /** Resolve a chapter's placed photos to embeddable buffers (order preserved). */
 async function prepareChapterImages(ch) {
   const placed = collectChapterImages(ch);
-  const resolved = await Promise.all(placed.map(async (image) => {
+  return Promise.all(placed.map(async (image) => {
     const data = await resolveImageBuffer(image.src);
-    if (!data) return null;
-    if (data.mimeType === 'image/png' && !isPngReadable(data.buffer)) return null;
-    return { ...image, ...data };
+    if (!data) {
+      return { ...image, buffer: null, resolutionError: 'The image source could not be resolved.' };
+    }
+    if (data.mimeType === 'image/png' && !isPngReadable(data.buffer)) {
+      return { ...image, ...data, buffer: null, resolutionError: 'The PNG image data is not readable.' };
+    }
+    return { ...image, ...data, resolutionError: '' };
   }));
-  return resolved.filter(Boolean);
 }
 
 function fitImageSize(image, maxWidth, maxHeight) {
@@ -814,7 +857,7 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
     return raw.slice(0, 6).toUpperCase() || undefined;
   };
   const docxTextRuns = (block, defaults = {}) => (block.runs || [{ text: block.text, ...emptyInlineStyle() }]).map((run) => {
-    const external = /^(?:https?:\/\/|mailto:)/i.test(run.link || '');
+    const external = isStandalonePublicationHref(run.link);
     const textRun = new TextRun({
       text: run.text,
       bold: Boolean(defaults.bold || run.bold),
@@ -892,19 +935,24 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
 
     images.forEach((image) => {
       const docxType = DOCX_IMAGE_TYPES[image.mimeType];
-      if (!docxType || !image.buffer) return;
-      const size = fitImageSize(image, contentWidthPx, Math.round(trim.height * 96 * 0.5));
-      children.push(new Paragraph({
-        alignment: AlignmentType.CENTER,
-        spacing: { before: 160, after: image.caption ? 60 : 200 },
-        children: [new ImageRun({ type: docxType, data: image.buffer, transformation: size, altText: { title: image.caption || title, description: image.alt || image.caption || '', name: image.caption || 'Book photo' } })]
-      }));
-      const caption = imageCaptionText(image);
-      if (caption) {
+      const canEmbed = Boolean(docxType && image.buffer && !image.resolutionError);
+      const caption = imageCaptionText(image, { altFallback: !canEmbed });
+      if (canEmbed) {
+        const size = fitImageSize(image, contentWidthPx, Math.round(trim.height * 96 * 0.5));
+        children.push(new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: { before: 160, after: caption ? 60 : 200 },
+          children: [new ImageRun({ type: docxType, data: image.buffer, transformation: size, altText: { title: image.caption || title, description: image.alt || image.caption || '', name: image.caption || 'Book photo' } })]
+        }));
+      }
+      const fallback = canEmbed
+        ? caption
+        : `Image not embedded (${image.resolutionError || `${image.mimeType || 'unknown format'} is not supported by this DOCX path`})${caption ? ` — ${caption}` : ''}`;
+      if (fallback) {
         children.push(new Paragraph({
           alignment: AlignmentType.CENTER,
           spacing: { after: 220 },
-          children: [new TextRun({ text: caption, italics: true, size: 18 })]
+          children: [new TextRun({ text: fallback, italics: true, size: 18 })]
         }));
       }
     });
@@ -982,8 +1030,11 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
       } else if (b.type === 'li') {
         children.push(new Paragraph({
           ...docxParagraphOptions(b, { after: 100 }),
-          bullet: { level: 0 },
-          children: docxTextRuns(b)
+          ...(!b.ordered ? { bullet: { level: 0 } } : {}),
+          children: [
+            ...(b.ordered ? [new TextRun({ text: `${Number(b.listIndex) + 1}. `, size: fontSizeHalfPt })] : []),
+            ...docxTextRuns(b)
+          ]
         }));
       } else {
         children.push(new Paragraph({
@@ -1125,7 +1176,7 @@ async function generatePdfExport({ project, chapters = [], formatting = {}, meta
           const italic = Boolean(defaults.italic || run.italic);
           const fontName = bold && italic ? 'Times-BoldItalic' : bold ? 'Times-Bold' : italic ? 'Times-Italic' : 'Times-Roman';
           doc.font(fontName).fontSize(blockFontSize).fillColor(run.color || tplPageText);
-          const external = /^(?:https?:\/\/|mailto:)/i.test(run.link || '');
+          const external = isStandalonePublicationHref(run.link);
           const options = {
             lineGap: style.lineSpacing !== undefined ? Math.max(0, (style.lineSpacing - 1) * blockFontSize) : lineGap,
             continued: index < runs.length - 1,
@@ -1224,19 +1275,31 @@ async function generatePdfExport({ project, chapters = [], formatting = {}, meta
         const contentWidth = pageWidthPt - margins.left - margins.right;
         const maxHeight = Math.round(pageHeightPt * 0.45);
         images.forEach((image) => {
-          // pdfkit embeds JPEG and PNG; other formats are skipped gracefully.
-          if (!image.buffer || !['image/jpeg', 'image/png'].includes(image.mimeType)) return;
+          const caption = imageCaptionText(image, { altFallback: true });
+          const renderFallback = (reason) => {
+            const text = `Image not embedded (${reason})${caption ? ` — ${caption}` : ''}`;
+            if (doc.y + 36 > pageHeightPt - margins.bottom) doc.addPage();
+            doc.x = margins.left;
+            doc.font('Times-Italic').fontSize(9).fillColor(tplPageText).text(text, { align: 'left' });
+            doc.moveDown(0.6);
+          };
+          // PDFKit embeds JPEG and PNG here. Other formats and resolution
+          // failures retain the author's readable alternative and rights text.
+          if (!image.buffer || image.resolutionError || !['image/jpeg', 'image/png'].includes(image.mimeType)) {
+            renderFallback(image.resolutionError || `${image.mimeType || 'unknown format'} is not supported by this PDF path`);
+            return;
+          }
           const size = fitImageSize(image, contentWidth, maxHeight);
           if (doc.y + size.height > pageHeightPt - margins.bottom) doc.addPage();
           const x = margins.left + (contentWidth - size.width) / 2;
           try {
             doc.image(image.buffer, x, doc.y, { width: size.width, height: size.height });
           } catch {
+            renderFallback('the image data could not be decoded');
             return;
           }
           doc.y += size.height + 4;
           doc.x = margins.left;
-          const caption = imageCaptionText(image, { altFallback: true });
           if (caption) {
             doc.font('Times-Italic').fontSize(9).text(caption, { align: 'center' });
           }
@@ -1306,7 +1369,8 @@ async function generatePdfExport({ project, chapters = [], formatting = {}, meta
             renderPdfTextBlock(block, { italic: true, indent: 18, align: 'left' });
             doc.moveDown(0.4);
           } else if (block.type === 'li') {
-            renderPdfTextBlock(block, { indent: 14, align: 'left' }, '•  ');
+            const prefix = block.ordered ? `${Number(block.listIndex) + 1}.  ` : '•  ';
+            renderPdfTextBlock(block, { indent: 14, align: 'left' }, prefix);
             doc.moveDown(0.2);
           } else {
             renderPdfTextBlock(block, {
@@ -1373,7 +1437,7 @@ async function generateEpubExport({ project, chapters = [], formatting = {}, met
   const sanitizeXhtmlBody = (html = '') => {
     const hasSemanticMarkup = /<table\b|data-block-id\s*=|semantic-drop-cap|semantic-text-art|<(?:a|sup|sub|mark|s|strike|del)\b|background-color\s*:|line-through\s*:/i.test(String(html || ''));
     if (hasSemanticMarkup) {
-      return escapeNamedEntitiesForXhtml(sanitizeSemanticHtml(html)) || '<p>&#160;</p>';
+      return escapeNamedEntitiesForXhtml(sanitizeSemanticHtml(html, { linkPolicy: 'publication' })) || '<p>&#160;</p>';
     }
     const blocks = parseHtmlBlocks(html);
     if (blocks.length === 0) return '<p>&#160;</p>';
@@ -1397,7 +1461,10 @@ async function generateEpubExport({ project, chapters = [], formatting = {}, met
         if (block.type === 'h1' || block.type === 'h2') return `<h2${align}>${content}</h2>`;
         if (block.type === 'h3' || block.type === 'h4') return `<h3${align}>${content}</h3>`;
         if (block.type === 'blockquote') return `<blockquote${align}><p>${content}</p></blockquote>`;
-        if (block.type === 'li') return `<p class="bullet-item"${align}>• ${content}</p>`;
+        if (block.type === 'li') {
+          const prefix = block.ordered ? `${Number(block.listIndex) + 1}. ` : '• ';
+          return `<p class="${block.ordered ? 'numbered-item' : 'bullet-item'}"${align}>${prefix}${content}</p>`;
+        }
         return `<p${align}>${content}</p>`;
       })
       .join('\n');
@@ -1661,6 +1728,10 @@ th { font-weight: bold; background-color: #E7E5E4; }
     -webkit-text-stroke: 1px #92400E;
   }
 }
+.callout-tone-tip { border-left: 0.25em solid #47716A; padding-left: 0.8em; }
+.callout-tone-warning { border-left: 0.25em solid #A15C32; padding-left: 0.8em; }
+.quote-attribution { font-style: italic; }
+.image-fallback figcaption { font-style: italic; }
 a { text-decoration: underline; }
 mark { background-color: #FFF3B0; color: inherit; }
 `;
@@ -1677,8 +1748,8 @@ mark { background-color: #FFF3B0; color: inherit; }
   const assetHrefByDataUrl = new Map();
   assets.forEach((asset, idx) => {
     const match = (asset.data_url || '').match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
-    if (match) {
-      const mime = match[1];
+    if (match && EPUB_EMBEDDABLE_IMAGE_TYPES.has(match[1].toLowerCase())) {
+      const mime = match[1].toLowerCase();
       const base64Data = match[2];
       const filename = String(asset.filename || asset.originalName || `asset-${idx + 1}.jpg`);
       const safeFile = `images/asset-${idx + 1}-${filename.replace(/[^a-zA-Z0-9._-]/g, '')}`;
@@ -1781,6 +1852,16 @@ mark { background-color: #FFF3B0; color: inherit; }
   let pagePhotoCounter = 0;
   allOrdered.forEach(sec => {
     const figuresHtml = (sec.images || []).map((image) => {
+      const assetAttribute = image.assetId ? ` data-asset-id="${escapeXml(image.assetId)}"` : '';
+      const canEmbed = Boolean(
+        image.buffer && !image.resolutionError && EPUB_EMBEDDABLE_IMAGE_TYPES.has(String(image.mimeType || '').toLowerCase())
+      );
+      const caption = imageCaptionText(image, { altFallback: !canEmbed });
+      if (!canEmbed) {
+        const reason = image.resolutionError || `${image.mimeType || 'unknown format'} is not supported by this EPUB path`;
+        const fallback = `Image not embedded (${reason})${caption ? ` — ${caption}` : ''}`;
+        return `<figure class="page-photo image-fallback"${assetAttribute}><figcaption>${escapeXml(fallback)}</figcaption></figure>`;
+      }
       let href = assetHrefByDataUrl.get(image.src);
       if (!href) {
         pagePhotoCounter += 1;
@@ -1788,8 +1869,7 @@ mark { background-color: #FFF3B0; color: inherit; }
         oebps.file(href, image.buffer);
         manifestItems.push(`<item id="page-photo-${pagePhotoCounter}" href="${href}" media-type="${image.mimeType || 'image/jpeg'}"/>`);
       }
-      const caption = imageCaptionText(image);
-      return `<figure class="page-photo"${image.assetId ? ` data-asset-id="${escapeXml(image.assetId)}"` : ''}><img src="${href}" alt="${escapeXml(image.alt || image.caption || sec.title)}"/>${caption ? `<figcaption>${escapeXml(caption)}</figcaption>` : ''}</figure>`;
+      return `<figure class="page-photo"${assetAttribute}><img src="${href}" alt="${escapeXml(image.alt || image.caption || sec.title)}"/>${caption ? `<figcaption>${escapeXml(caption)}</figcaption>` : ''}</figure>`;
     }).join('\n    ');
     const xhtml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>

@@ -17,6 +17,13 @@ const FIT_DOT = {
   over: '#FB7185'
 };
 
+const escapeHtml = (value) => String(value ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;');
+
 /**
  * A template text block as it appears on the designed page.
  *
@@ -71,8 +78,18 @@ export default function RichTextField({
   const resolvedStyle = { ...style, ...blockStyleToReactStyle(semanticBlock?.style) };
   const semanticClass = [
     semanticBlock?.style?.dropCap === true ? 'semantic-drop-cap' : '',
-    semanticBlock?.style?.textArt === true ? 'semantic-text-art' : ''
+    semanticBlock?.style?.textArt === true ? 'semantic-text-art' : '',
+    semanticBlock?.type === 'callout' && ['note', 'tip', 'warning'].includes(semanticBlock?.props?.tone)
+      ? `callout-tone-${semanticBlock.props.tone}`
+      : ''
   ].filter(Boolean).join(' ');
+  const attribution = semanticBlock?.type === 'quote' ? String(semanticBlock?.props?.attribution || '').trim() : '';
+  const attributionNode = attribution
+    ? <span className="quote-attribution mt-1 block">— {attribution}</span>
+    : null;
+  const calloutTitle = semanticBlock?.type === 'callout' ? String(semanticBlock?.props?.title || '').trim() : '';
+  const richValueWithSemantics = `${calloutTitle ? `<strong class="callout-title block">${escapeHtml(calloutTitle)}</strong>` : ''}${normalizeRichHtml(value || '')}${attribution ? `<br /><span class="quote-attribution">— ${escapeHtml(attribution)}</span>` : ''}`;
+  const semanticPrefixNode = calloutTitle ? <strong className="callout-title block">{calloutTitle}</strong> : null;
 
   const contextLine = [
     aiContext.bookTitle || aiContext.project?.title,
@@ -91,11 +108,11 @@ export default function RichTextField({
 
   // Published / preview mode: only the book itself — words, nothing else.
   if (readOnly) {
-    if (isEmpty && emptyInPrint) return null;
+    if (isEmpty && emptyInPrint && !attribution && !calloutTitle) return null;
     if (isPlain) {
       return (
         <div aria-label={ariaLabel} className={`rich-preview break-words ${className} ${semanticClass}`} style={resolvedStyle}>
-          {plainValue}
+          {semanticPrefixNode}{plainValue}{attributionNode}
         </div>
       );
     }
@@ -104,7 +121,7 @@ export default function RichTextField({
         aria-label={ariaLabel}
         className={`rich-preview break-words ${className} ${semanticClass}`}
         style={resolvedStyle}
-        dangerouslySetInnerHTML={{ __html: normalizeRichHtml(value || '') }}
+        dangerouslySetInnerHTML={{ __html: richValueWithSemantics }}
       />
     );
   }
@@ -127,17 +144,17 @@ export default function RichTextField({
             className={`break-words italic opacity-55 ${className}`}
             style={{ minHeight: `${Math.max(2, Number(rows) || 4) * 1.5}em`, ...resolvedStyle }}
           >
-            {placeholder || `Tap Edit to write the ${fieldLabel.toLowerCase()}…`}
+            {semanticPrefixNode}{placeholder || `Tap Edit to write the ${fieldLabel.toLowerCase()}…`}{attributionNode}
           </div>
         ) : isPlain ? (
           <div className={`rich-preview break-words ${className} ${semanticClass}`} style={{ minHeight: '1.5em', ...resolvedStyle }}>
-            {plainValue}
+            {semanticPrefixNode}{plainValue}{attributionNode}
           </div>
         ) : (
           <div
             className={`rich-preview break-words ${className} ${semanticClass}`}
             style={{ minHeight: `${Math.max(2, Number(rows) || 4) * 1.5}em`, ...resolvedStyle }}
-            dangerouslySetInnerHTML={{ __html: normalizeRichHtml(value || '') }}
+            dangerouslySetInnerHTML={{ __html: richValueWithSemantics }}
           />
         )}
       </div>

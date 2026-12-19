@@ -122,7 +122,7 @@ export default function FigureInspector({
               <div>
                 <h3 id="figure-crop-heading" className="text-xs font-extrabold text-stone-800 dark:text-stone-100">Crop and focal point</h3>
                 <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400" aria-live="polite">
-                  {crop ? `Saved: ${Math.round((crop.zoom || 1) * 100)}% zoom${crop.rotation ? ` · ${crop.rotation}°` : ''}${Number.isFinite(crop.focalX) && Number.isFinite(crop.focalY) ? ` · focal ${Math.round(crop.focalX * 100)}%, ${Math.round(crop.focalY * 100)}%` : ''}. Exports use the saved cropped rendition.` : 'No custom crop saved; the current image is used as-is.'}
+                  {crop ? `Saved: ${Math.round((crop.zoom || 1) * 100)}% zoom${crop.rotation ? ` · ${crop.rotation}°` : ''}${Number.isFinite(crop.focalX) && Number.isFinite(crop.focalY) ? ` · focal ${Math.round(crop.focalX * 100)}%, ${Math.round(crop.focalY * 100)}%` : ''}. Exports use the saved image source; imported crop-only metadata is not re-rendered.` : 'No custom crop saved; the current image is used as-is.'}
                 </p>
               </div>
               <button type="button" onClick={() => onEditCrop?.(normalizeFigure(draft))} disabled={!draft.src} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-slate-800 px-4 text-xs font-bold text-white hover:bg-slate-700 disabled:opacity-40 dark:bg-stone-700"><Crop className="h-4 w-4" /> Edit crop</button>

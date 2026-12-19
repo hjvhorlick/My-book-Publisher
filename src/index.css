@@ -87,6 +87,9 @@ body {
     -webkit-text-stroke: 1px #92400E;
   }
 }
+.callout-tone-tip { border-left: 0.25em solid #47716A; padding-left: 0.8em; }
+.callout-tone-warning { border-left: 0.25em solid #A15C32; padding-left: 0.8em; }
+.quote-attribution { font-style: italic; }
 
 /* Image loading shimmer: frames look finished while a photo downloads,
    then the complete picture fades in (see BookImage). */

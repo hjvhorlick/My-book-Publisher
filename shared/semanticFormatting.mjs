@@ -7,9 +7,11 @@ import {
   blockStyleToCss,
   cloneSemanticJson,
   hasApprovedBlockStyle,
+  isStandalonePublicationHref,
   normalizeBlockStyle,
   normalizeFigure,
   normalizeTable,
+  sanitizeLinkHref,
   validateBlockStyle,
   validateFigure,
   validateTable
@@ -179,7 +181,8 @@ export function applyCanonicalSemanticPatch(canonical, patch) {
         // them stale would change the semantic fingerprint again on reopen.
         const inlineValue = block.props.value ?? block.props.text ?? block.props.items ?? '';
         block.children = htmlToInlineNodes(textValueForInline(inlineValue), block.id);
-        if (typeof inlineValue === 'string' && hasOwn(block.props, 'sourceHtml')) block.props.sourceHtml = inlineValue;
+        if (typeof inlineValue === 'string') block.props.sourceHtml = inlineValue;
+        else delete block.props.sourceHtml;
       }
     }
     if (block.type === 'figure' && Array.isArray(block.props?.value)) {
@@ -310,11 +313,12 @@ export function getBlockFormatCapabilities(block, inlineHtml = '') {
     .map((mark) => String(mark?.href || '')));
   for (const match of html.matchAll(/<a\b[^>]*\bhref\s*=\s*(["'])(.*?)\1/gi)) linkHrefs.push(match[2]);
   const style = normalizeBlockStyle(block?.style, { preserveUnknown: false });
+  const figures = block?.type === 'figure' ? getFiguresFromBlock(block) : [];
   return FORMATS.map((format) => {
     let supported = format === 'json' ? true : Boolean(descriptor?.capabilities?.[format]);
     const notes = [];
     if (!descriptor && format !== 'json') notes.push('Unknown block is preserved with a readable legacy fallback.');
-    if (hasOwn(style, 'keepWithNext')) {
+    if (style.keepWithNext === true) {
       if (format === 'pdf') {
         supported = false;
         notes.push('Keep-with-next is not enforced in PDF; normal pagination is used.');
@@ -339,9 +343,58 @@ export function getBlockFormatCapabilities(block, inlineHtml = '') {
         notes.push('Text art is CSS styling on real text; outline appearance varies by renderer and remains selectable.');
       }
     }
-    if (['docx', 'pdf'].includes(format) && linkHrefs.some((href) => href.startsWith('#'))) {
+    if (block?.type === 'list' && block?.props?.ordered === true) {
+      if (['docx', 'pdf'].includes(format)) {
+        supported = false;
+        notes.push(`${format.toUpperCase()} uses visible decimal prefixes instead of native numbered-list semantics; item order and wording are preserved.`);
+      } else if (format === 'screen') {
+        notes.push('Screen uses the active template list renderer; ordered-list semantics require keyboard and screen-reader review.');
+      }
+    }
+    if (block?.type === 'callout' && block?.props?.tone && block.props.tone !== 'note') {
+      if (['docx', 'pdf'].includes(format)) {
+        supported = false;
+        notes.push(`Callout tone “${block.props.tone}” is retained in canonical JSON; ${format.toUpperCase()} uses readable quotation styling without the tone color.`);
+      } else if (format === 'screen') {
+        notes.push('Screen applies the callout tone class; color, contrast, and template appearance require manual review.');
+      }
+    }
+    if (block?.type === 'heading') {
+      const level = Math.max(1, Math.min(4, Number(block?.props?.level) || 2));
+      if (['docx', 'pdf'].includes(format) && ((format === 'docx' && [1, 4].includes(level)) || (format === 'pdf' && level !== 2))) {
+        supported = false;
+        notes.push(`${format.toUpperCase()} uses a reduced heading-level hierarchy; the heading text and readable emphasis are preserved.`);
+      } else if (format === 'screen') {
+        notes.push('Screen retains the active template’s heading semantics; the canonical level and actual heading outline require accessibility review.');
+      }
+    }
+    if ((block?.type === 'productionNote' || block?.compatibility?.private) && format !== 'json') {
       supported = false;
-      notes.push('Same-page links remain readable text in this format; internal cross-references are outside the approved phase.');
+      notes.push('Private production content is intentionally excluded from this format and retained only in canonical JSON.');
+    }
+    if (block?.type === 'diagram' && format === 'screen') {
+      supported = false;
+      notes.push('Diagram geometry and its text alternative have no active template screen renderer in this phase; canonical JSON and publication fallbacks are retained, but screen display requires template work and manual review.');
+    } else if (block?.type === 'diagram' && format !== 'json') {
+      const alternative = richHtmlToPlainText(stringifyValue(block?.props?.textAlternative || block?.props?.value || '')).trim();
+      if (!alternative) {
+        supported = false;
+        notes.push(format === 'epub'
+          ? 'Diagram geometry and node text are not rendered and no text alternative is set; add one before accessible EPUB export.'
+          : 'Diagram geometry and node text are not rendered; without a text alternative, this format can emit only a generic illustration placeholder.');
+      } else {
+        notes.push('Diagram geometry is not rendered; the authored text alternative or readable node text is emitted as figure caption text.');
+      }
+    }
+    const unresolvedPublicationLink = linkHrefs.some((href) => Boolean(sanitizeLinkHref(href)) && !isStandalonePublicationHref(href));
+    const unsafePublicationLink = linkHrefs.some((href) => !sanitizeLinkHref(href));
+    if (['docx', 'pdf', 'epub'].includes(format) && unresolvedPublicationLink) {
+      supported = false;
+      notes.push('Relative, query, fragment, and root-relative links remain readable text in this publication format; internal cross-references and unresolved destinations are outside the approved phase.');
+    }
+    if (['docx', 'pdf', 'epub'].includes(format) && unsafePublicationLink) {
+      supported = false;
+      notes.push('Unsafe link destinations are removed in this publication format; the original readable text is preserved.');
     }
     if (['superscript', 'subscript'].some((mark) => marks.has(mark)) && format === 'pdf') {
       supported = false;
@@ -353,15 +406,38 @@ export function getBlockFormatCapabilities(block, inlineHtml = '') {
     }
     if (block?.type === 'table' && format === 'pdf') notes.push('PDF uses readable visual rows and text; tagged-table semantics are not verified.');
     if (block?.type === 'table' && format === 'docx') notes.push('DOCX emits a real table with a repeating header row; the summary is printed as readable text.');
-    if (block?.type === 'figure' && format !== 'json' && getFiguresFromBlock(block).some((figure) => figure.src && !richHtmlToPlainText(figure.alt).trim())) {
+    if (block?.type === 'figure' && format !== 'json' && figures.some((figure) => figure.src && !richHtmlToPlainText(figure.alt).trim())) {
       supported = false;
       notes.push('This figure needs alternative text before saving for accessible export.');
     }
     if (block?.type === 'figure' && format === 'pdf') notes.push('PDF does not tag image alt text; alt/caption and rights are printed as adjacent readable text.');
-    if (block?.type === 'figure' && format === 'docx') notes.push('DOCX embeds image alt text and prints caption/rights attribution.');
-    if (block?.type === 'figure' && format === 'epub') notes.push('EPUB emits figure, img alt, figcaption, and visible rights attribution.');
-    if (block?.type === 'figure' && getFiguresFromBlock(block).some((figure) => figure.crop)) {
-      notes.push('Exports embed the saved cropped rendition; crop metadata is also preserved.');
+    if (block?.type === 'figure' && format === 'docx') notes.push('DOCX embeds supported image alt text and prints caption/rights; unsupported sources use visible fallback text.');
+    if (block?.type === 'figure' && format === 'epub') notes.push('EPUB emits figure, img alt, figcaption, and rights for embeddable images; other sources use visible fallback text.');
+    if (block?.type === 'figure' && format === 'screen') notes.push('Screen uses the saved src and alt text; caption, rights, crop appearance, and contrast remain template-dependent and require visual review.');
+    if (block?.type === 'figure' && ['docx', 'pdf', 'epub'].includes(format) && figures.some((figure) => figure.src)) {
+      const supportedTypes = format === 'docx'
+        ? ['image/jpeg', 'image/png', 'image/gif', 'image/bmp']
+        : format === 'pdf'
+          ? ['image/jpeg', 'image/png']
+          : format === 'epub'
+            ? ['image/jpeg', 'image/png', 'image/gif']
+            : null;
+      const unsupported = figures.filter((figure) => {
+        const src = String(figure.src || '');
+        const mime = src.match(/^data:([^;,]+)/i)?.[1]?.toLowerCase()
+          || src.match(/\.([a-z0-9]+)(?:[?#]|$)/i)?.[1]?.toLowerCase();
+        const normalizedMime = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp' }[mime] || mime;
+        return supportedTypes && normalizedMime && !supportedTypes.includes(normalizedMime);
+      });
+      if (unsupported.length > 0) {
+        supported = false;
+        notes.push(`${format.toUpperCase()} does not embed the indicated image format in this export path; visible not-embedded, alternative-text, caption, and rights fallbacks are used.`);
+      } else {
+        notes.push('If an image source cannot be resolved, exports retain a visible not-embedded notice with available alternative text, caption, and rights.');
+      }
+    }
+    if (block?.type === 'figure' && figures.some((figure) => figure.crop)) {
+      notes.push('Crop metadata is preserved. Preview/export renderers use the figure’s saved src; the browser crop workflow stores a cropped rendition, while imported crop-only metadata does not re-render pixels.');
     }
     return {
       format,
@@ -395,10 +471,31 @@ function inlineFragment(value) {
     .replace(/(<br\s*\/>\s*)+$/i, '');
 }
 
+function semanticListItems(value) {
+  if (Array.isArray(value)) return value;
+  const sanitized = normalizeRichHtml(stringifyValue(value));
+  const existingItems = [...sanitized.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)].map((match) => match[1]);
+  if (existingItems.length > 0) return existingItems;
+  const blocks = [...sanitized.matchAll(/<(p|div|h[1-4]|blockquote)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map((match) => match[2]);
+  const sourceItems = blocks.length > 0 ? blocks : [sanitized.replace(/<\/?(?:ul|ol)\b[^>]*>/gi, '')];
+  // Legacy recipe/sidebar fields often store paragraphs or line breaks rather
+  // than li elements. Split those readable boundaries without dropping marks.
+  return sourceItems.flatMap((item) => String(item).split(/<br\s*\/?\s*>|\r?\n/i))
+    .map((item) => item.trim())
+    .filter((item) => richHtmlToPlainText(item).trim());
+}
+
 function semanticAttributes(block, includeMeta = true) {
   const style = normalizeBlockStyle(block.style);
   const css = blockStyleToCss(style);
-  const semanticClasses = [style.dropCap === true ? 'semantic-drop-cap' : '', style.textArt === true ? 'semantic-text-art' : ''].filter(Boolean).join(' ');
+  const tone = block.type === 'callout' && ['note', 'tip', 'warning'].includes(block.props?.tone)
+    ? `callout-tone-${block.props.tone}`
+    : '';
+  const semanticClasses = [
+    style.dropCap === true ? 'semantic-drop-cap' : '',
+    style.textArt === true ? 'semantic-text-art' : '',
+    tone
+  ].filter(Boolean).join(' ');
   const meta = includeMeta
     ? ` data-block-id="${escapeHtml(block.id)}" data-block-field="${escapeHtml(blockField(block))}"${style.keepWithNext === true ? ' data-keep-with-next="true"' : ''}${semanticClasses ? ` class="${semanticClasses}"` : ''}`
     : '';
@@ -455,7 +552,11 @@ export function canonicalBlocksToSemanticHtml(blocks = []) {
     }
     if (block.type === 'quote') {
       const { meta, css } = semanticAttributes(block);
-      return `<blockquote${meta}${css ? ` style="${escapeHtml(css)}"` : ''}>${inlineFragment(block.props?.value ?? block.props?.text)}</blockquote>`;
+      const attribution = String(block.props?.attribution || '').trim();
+      const attributionHtml = attribution
+        ? `<br /><span class="quote-attribution">— ${escapeHtml(attribution)}</span>`
+        : '';
+      return `<blockquote${meta}${css ? ` style="${escapeHtml(css)}"` : ''}>${inlineFragment(block.props?.value ?? block.props?.text)}${attributionHtml}</blockquote>`;
     }
     if (block.type === 'callout') {
       const { meta, css } = semanticAttributes(block);
@@ -464,9 +565,8 @@ export function canonicalBlocksToSemanticHtml(blocks = []) {
     }
     if (block.type === 'list') {
       const value = block.props?.value ?? block.props?.items ?? [];
-      const items = Array.isArray(value)
-        ? value
-        : [...normalizeRichHtml(stringifyValue(value)).matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)].map((match) => match[1]);
+      const items = semanticListItems(value);
+      if (items.length === 0) return '';
       const ordered = Boolean(block.props?.ordered);
       const tag = ordered ? 'ol' : 'ul';
       const { meta, css } = semanticAttributes(block);
@@ -474,7 +574,7 @@ export function canonicalBlocksToSemanticHtml(blocks = []) {
     }
     if (block.type === 'diagram') {
       const { meta, css } = semanticAttributes(block);
-      return `<figure${meta} data-block-type="diagram"${css ? ` style="${escapeHtml(css)}"` : ''}><figcaption>${inlineFragment(block.props?.textAlternative ?? block.props?.value)}</figcaption></figure>`;
+      return `<figure${meta} data-block-type="diagram"${css ? ` style="${escapeHtml(css)}"` : ''}><figcaption>${inlineFragment(block.props?.textAlternative || block.props?.value)}</figcaption></figure>`;
     }
     if (block.type === 'sceneBreak') {
       const { meta, css } = semanticAttributes(block);
