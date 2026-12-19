@@ -6,6 +6,7 @@ import {
 import {
   MAX_ZOOM, MIN_ZOOM, clampPan, coverScale, filterString, renderCroppedCanvas, rotatedSize
 } from '../utils/imageCrop';
+import useDialogFocus from '../utils/useDialogFocus';
 
 /**
  * The built-in photo editor for a single template image frame.
@@ -24,6 +25,7 @@ export default function ImageCropEditor({
   title = 'Fit photo to its frame',
   allowUseOriginal = true,
   applying = false,
+  initialCrop = null,
   onCancel,
   onUseOriginal,
   onApply
@@ -33,14 +35,20 @@ export default function ImageCropEditor({
     sizeLabel: 'Photo', recommendedWidth: 1200, recommendedHeight: 800, minUsableWidth: 600
   };
   const [natural, setNatural] = useState(null);
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ offsetX: 0, offsetY: 0 });
-  const [rotation, setRotation] = useState(0);
-  const [flipHorizontal, setFlipHorizontal] = useState(false);
-  const [adjustments, setAdjustments] = useState({ brightness: 100, contrast: 100, saturation: 100 });
+  const [zoom, setZoom] = useState(() => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(initialCrop?.zoom) || 1)));
+  const [pan, setPan] = useState(() => ({
+    offsetX: Number(initialCrop?.offsetX) || 0,
+    offsetY: Number(initialCrop?.offsetY) || 0
+  }));
+  const [rotation, setRotation] = useState(() => Number(initialCrop?.rotation) || 0);
+  const [flipHorizontal, setFlipHorizontal] = useState(() => Boolean(initialCrop?.flipHorizontal));
+  const [adjustments, setAdjustments] = useState(() => ({
+    brightness: 100, contrast: 100, saturation: 100, ...(initialCrop?.adjustments || {})
+  }));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [containerWidth, setContainerWidth] = useState(640);
+  const dialogRef = useDialogFocus(open, () => { if (!busy && !applying) onCancel?.(); });
   const viewportRef = useRef(null);
   const imageRef = useRef(null);
   const dragRef = useRef(null);
@@ -54,13 +62,6 @@ export default function ImageCropEditor({
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
   }, [open]);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKey = (event) => { if (event.key === 'Escape') onCancel?.(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onCancel]);
 
   const geometry = useMemo(() => {
     if (!natural) return null;
@@ -125,6 +126,27 @@ export default function ImageCropEditor({
     setPan((previous) => clampWith({ offsetX: previous.offsetX + dx, offsetY: previous.offsetY + dy }));
   };
   const onPointerUp = () => { dragRef.current = null; };
+  const onViewportKeyDown = (event) => {
+    const directions = {
+      ArrowLeft: { offsetX: -0.05, offsetY: 0 },
+      ArrowRight: { offsetX: 0.05, offsetY: 0 },
+      ArrowUp: { offsetX: 0, offsetY: -0.05 },
+      ArrowDown: { offsetX: 0, offsetY: 0.05 }
+    };
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setPan({ offsetX: 0, offsetY: 0 });
+      return;
+    }
+    const delta = directions[event.key];
+    if (!delta || !natural) return;
+    event.preventDefault();
+    const step = event.shiftKey ? 0.2 : 1;
+    setPan((previous) => clampWith({
+      offsetX: previous.offsetX + delta.offsetX * step,
+      offsetY: previous.offsetY + delta.offsetY * step
+    }));
+  };
 
   const handleApply = () => {
     if (!imageRef.current || !natural) return;
@@ -132,17 +154,36 @@ export default function ImageCropEditor({
     setError('');
     try {
       const canvas = document.createElement('canvas');
-      const { size } = renderCroppedCanvas(imageRef.current, canvas, {
+      const { size, rect } = renderCroppedCanvas(imageRef.current, canvas, {
         rule: safeRule, zoom, offsetX: pan.offsetX, offsetY: pan.offsetY,
         rotation, flipHorizontal, adjustments
       });
+      const crop = {
+        zoom,
+        offsetX: pan.offsetX,
+        offsetY: pan.offsetY,
+        rotation,
+        flipHorizontal,
+        adjustments: { ...adjustments },
+        aspectRatio: safeRule.aspectRatio,
+        width: size.width,
+        height: size.height,
+        focalX: Math.max(0, Math.min(1, (rect.sx + rect.sw / 2) / natural.width)),
+        focalY: Math.max(0, Math.min(1, (rect.sy + rect.sh / 2) / natural.height)),
+        sourceRect: {
+          x: rect.sx / natural.width,
+          y: rect.sy / natural.height,
+          width: rect.sw / natural.width,
+          height: rect.sh / natural.height
+        }
+      };
       canvas.toBlob((blob) => {
         setBusy(false);
         if (!blob) {
           setError('This picture could not be cropped in the browser. You can still use the original.');
           return;
         }
-        onApply?.(blob, size);
+        onApply?.(blob, size, crop);
       }, 'image/jpeg', 0.92);
     } catch {
       setBusy(false);
@@ -161,10 +202,12 @@ export default function ImageCropEditor({
     >
       <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm" />
       <section
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="image-crop-title"
-        className="relative z-10 flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-stone-200 bg-[#171410] text-stone-100 shadow-2xl"
+        tabIndex={-1}
+        className="relative z-10 flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-stone-200 bg-[#171410] text-stone-100 shadow-2xl outline-none"
       >
         <header className="flex items-start justify-between gap-3 border-b border-stone-700/70 px-5 py-4">
           <div>
@@ -183,15 +226,17 @@ export default function ImageCropEditor({
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
           <div
             ref={viewportRef}
-            className="relative mx-auto w-full touch-none select-none overflow-hidden rounded-xl bg-[repeating-conic-gradient(#262019_0%_25%,#1D1811_0%_50%)] bg-[length:24px_24px] shadow-inner ring-1 ring-stone-600"
+            className="relative mx-auto w-full touch-none select-none overflow-hidden rounded-xl bg-[repeating-conic-gradient(#262019_0%_25%,#1D1811_0%_50%)] bg-[length:24px_24px] shadow-inner ring-1 ring-stone-600 outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
             style={{ aspectRatio: String(safeRule.aspectRatio), maxHeight: '52vh', cursor: natural ? 'grab' : 'wait' }}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerUp}
             onDoubleClick={() => setPan({ offsetX: 0, offsetY: 0 })}
+            onKeyDown={onViewportKeyDown}
             role="application"
-            aria-label={`Crop preview, ${safeRule.aspectLabel}. Drag to position the photo, double-click to centre it.`}
+            tabIndex={0}
+            aria-label={`Crop preview, ${safeRule.aspectLabel}. Drag or use arrow keys to position the photo. Shift plus arrow moves faster; Home centres it.`}
           >
             {src && (
               <img
@@ -244,6 +289,7 @@ export default function ImageCropEditor({
               </label>
               <input
                 type="range" min={MIN_ZOOM} max={MAX_ZOOM} step="0.01" value={zoom}
+                data-autofocus
                 aria-label="Zoom"
                 onChange={(event) => handleZoom(Number(event.target.value))}
                 className="w-full accent-amber-500"
@@ -286,7 +332,7 @@ export default function ImageCropEditor({
         </div>
 
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-700/70 px-5 py-3.5">
-          <span className="text-[10px] text-stone-500">Drag to position · double-click to centre · Esc to cancel</span>
+          <span className="text-[10px] text-stone-500">Drag or use arrow keys to position · Home to centre · Esc to cancel</span>
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" onClick={onCancel} disabled={working} className="min-h-10 rounded-xl px-4 text-xs font-bold text-stone-300 hover:bg-stone-800 disabled:opacity-40">
               Cancel

@@ -19,6 +19,15 @@ const ALIGNMENTS = new Set(['inherit', 'left', 'center', 'right', 'justify']);
 const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value || {}, key);
 const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
+function preferredString(source, key, aliases, explicitEmpty) {
+  const values = [source[key], ...aliases.map((alias) => source[alias])];
+  if (explicitEmpty) {
+    const value = values.find((candidate) => candidate !== undefined && candidate !== null);
+    return String(value ?? '');
+  }
+  return String(values.find((candidate) => Boolean(candidate)) || '');
+}
+
 export function cloneSemanticJson(value) {
   if (Array.isArray(value)) return value.map(cloneSemanticJson);
   if (isObject(value)) {
@@ -149,6 +158,13 @@ export function sanitizeLinkHref(value) {
   return '';
 }
 
+export function sanitizeFigureSrc(value) {
+  const src = String(value || '').trim();
+  if (/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=\s]+$/i.test(src)) return src.replace(/\s/g, '');
+  if ((src.startsWith('/') && !src.startsWith('//')) || /^https:\/\//i.test(src)) return src;
+  return '';
+}
+
 export function normalizeTable(value = {}) {
   const source = isObject(value) ? value : {};
   const rows = Array.isArray(source.rows) ? source.rows : [];
@@ -175,33 +191,88 @@ export function validateTable(value, path = '$.props') {
 export function normalizeCrop(value) {
   if (!isObject(value)) return null;
   const crop = cloneSemanticJson(value);
-  for (const key of ['zoom', 'offsetX', 'offsetY', 'rotation', 'aspectRatio', 'width', 'height']) {
+  for (const key of ['zoom', 'offsetX', 'offsetY', 'rotation', 'aspectRatio', 'width', 'height', 'focalX', 'focalY']) {
     if (crop[key] !== undefined && (typeof crop[key] !== 'number' || !Number.isFinite(crop[key]))) delete crop[key];
   }
+  if (crop.zoom !== undefined) crop.zoom = Math.max(1, Math.min(3, crop.zoom));
+  if (crop.aspectRatio !== undefined && crop.aspectRatio <= 0) delete crop.aspectRatio;
+  if (crop.width !== undefined && crop.width <= 0) delete crop.width;
+  if (crop.height !== undefined && crop.height <= 0) delete crop.height;
+  for (const key of ['focalX', 'focalY']) {
+    if (crop[key] !== undefined) crop[key] = Math.max(0, Math.min(1, crop[key]));
+  }
+  if (crop.sourceRect !== undefined && !isObject(crop.sourceRect)) delete crop.sourceRect;
+  if (crop.adjustments !== undefined && !isObject(crop.adjustments)) delete crop.adjustments;
   return crop;
 }
 
 export function normalizeRights(value) {
-  if (!isObject(value)) return { creator: '', license: '', sourceUrl: '', note: '' };
+  if (!isObject(value)) return { creator: '', license: '', licenseUrl: '', sourceUrl: '', note: '' };
+  const normalizedShaped = ['creator', 'license', 'licenseUrl', 'sourceUrl', 'note'].every((key) => hasOwn(value, key));
   return {
     ...cloneSemanticJson(value),
-    creator: String(value.creator || ''),
-    license: String(value.license || ''),
-    sourceUrl: String(value.sourceUrl || ''),
-    note: String(value.note || '')
+    creator: preferredString(value, 'creator', ['creatorAttribution'], normalizedShaped),
+    license: preferredString(value, 'license', ['licenseType'], normalizedShaped),
+    licenseUrl: preferredString(value, 'licenseUrl', [], normalizedShaped),
+    sourceUrl: preferredString(value, 'sourceUrl', [], normalizedShaped),
+    note: preferredString(value, 'note', ['placementNotes'], normalizedShaped)
   };
 }
 
-export function normalizeFigure(value = {}) {
+export function normalizeFigure(value = {}, { canonicalShape } = {}) {
   const source = isObject(value) ? value : { src: String(value || '') };
+  const canonicalShaped = canonicalShape === undefined
+    ? hasOwn(source, 'sourceAssetId') && hasOwn(source, 'src') && hasOwn(source, 'rights')
+    : Boolean(canonicalShape);
   return {
     ...cloneSemanticJson(source),
-    assetId: String(source.assetId || source.asset_id || ''),
-    src: String(source.src || source.imageUrl || source.photoUrl || source.dataUrl || source.fileUrl || source.url || ''),
-    alt: String(source.alt || source.altText || source.description || ''),
-    caption: String(source.caption || source.title || ''),
-    location: String(source.location || ''),
+    assetId: preferredString(source, 'assetId', ['asset_id'], canonicalShaped),
+    sourceAssetId: preferredString(source, 'sourceAssetId', [], canonicalShaped),
+    sourceSrc: preferredString(source, 'sourceSrc', [], canonicalShaped),
+    src: preferredString(source, 'src', ['imageUrl', 'photoUrl', 'dataUrl', 'fileUrl', 'url'], canonicalShaped),
+    alt: preferredString(source, 'alt', ['altText', 'description'], canonicalShaped),
+    caption: preferredString(source, 'caption', ['title'], canonicalShaped),
+    location: preferredString(source, 'location', [], canonicalShaped),
     crop: normalizeCrop(source.crop || source.focal || null),
     rights: normalizeRights(source.rights || null)
   };
+}
+
+export function validateFigure(value, path = '$.props', { canonicalShape } = {}) {
+  const errors = [];
+  const warnings = [];
+  const source = isObject(value) ? value : { src: String(value || '') };
+  const figure = normalizeFigure(source, { canonicalShape });
+  if (source.crop !== undefined && source.crop !== null && !isObject(source.crop)) {
+    errors.push(`${path}.crop must be an object or null.`);
+  }
+  if (source.rights !== undefined && source.rights !== null && !isObject(source.rights)) {
+    errors.push(`${path}.rights must be an object or null.`);
+  }
+  for (const key of ['zoom', 'offsetX', 'offsetY', 'rotation', 'aspectRatio', 'width', 'height', 'focalX', 'focalY']) {
+    const cropValue = source.crop?.[key];
+    if (cropValue !== undefined && (typeof cropValue !== 'number' || !Number.isFinite(cropValue))) {
+      errors.push(`${path}.crop.${key} must be a finite number.`);
+    }
+  }
+  const crop = source.crop || {};
+  if (crop.zoom !== undefined && (crop.zoom < 1 || crop.zoom > 3)) errors.push(`${path}.crop.zoom must be between 1 and 3.`);
+  if (crop.rotation !== undefined && ![0, 90, 180, 270].includes(crop.rotation)) errors.push(`${path}.crop.rotation must be a 90-degree step.`);
+  for (const key of ['aspectRatio', 'width', 'height']) {
+    if (crop[key] !== undefined && crop[key] <= 0) errors.push(`${path}.crop.${key} must be positive.`);
+  }
+  for (const key of ['focalX', 'focalY']) {
+    if (crop[key] !== undefined && (crop[key] < 0 || crop[key] > 1)) errors.push(`${path}.crop.${key} must be between 0 and 1.`);
+  }
+  for (const key of ['src', 'sourceSrc']) {
+    if (figure[key] && !sanitizeFigureSrc(figure[key])) errors.push(`${path}.${key} is not an approved raster image source.`);
+  }
+  for (const key of ['sourceUrl', 'licenseUrl']) {
+    const url = figure.rights[key];
+    if (url && !sanitizeLinkHref(url)) errors.push(`${path}.rights.${key} is not a safe link.`);
+  }
+  if (figure.src && !String(figure.alt || '').trim()) {
+    warnings.push(`${path} needs alternative text before accessible export.`);
+  }
+  return { valid: errors.length === 0, errors, warnings };
 }

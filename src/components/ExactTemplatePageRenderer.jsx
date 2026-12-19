@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Crop, FlipHorizontal, LoaderCircle, Search, Upload } from 'lucide-react';
+import { Crop, FlipHorizontal, LoaderCircle, Search, Settings2, Upload } from 'lucide-react';
 import { getVisualTemplateForProject } from '../data/visualTemplatesCatalog';
 import { getTemplatePageStructures } from '../data/templatePageStructures';
 import { apiRequest } from '../api/client';
@@ -10,7 +10,16 @@ import BookImage from './BookImage';
 import { preloadImages } from '../utils/preloadImages';
 import StockImageSearchModal from './StockImageSearchModal';
 import ImageCropEditor from './ImageCropEditor';
+import FigureInspector from './FigureInspector';
 import { getImageSlotRule } from '../data/slotRules';
+import { richHtmlToPlainText } from '../utils/richText';
+import {
+  assetUploadMetadata,
+  captionSlotToFigure,
+  figureFromAsset,
+  figureToCaptionSlot,
+  mergeFigurePatch
+} from '../utils/figureMetadata';
 
 const DEFAULT_ARTWORK_BY_TEMPLATE = {
   // Photo Books
@@ -99,6 +108,7 @@ export default function ExactTemplatePageRenderer({
   const [stockSearchOpen, setStockSearchOpen] = useState(false);
   const [stockSlotRule, setStockSlotRule] = useState(null);
   const [cropSession, setCropSession] = useState(null);
+  const [figureSession, setFigureSession] = useState(null);
   const [stockSearchInitialQuery, setStockSearchInitialQuery] = useState('');
   const [uploadError, setUploadError] = useState('');
   const [layoutError, setLayoutError] = useState('');
@@ -284,9 +294,9 @@ export default function ExactTemplatePageRenderer({
     });
   };
 
-  const uploadImageFile = async (fileOrBlob, displayName, target) => {
+  const createImageAsset = async (fileOrBlob, displayName, target, figure) => {
     const formData = new FormData();
-    if (fileOrBlob instanceof File) {
+    if (typeof File !== 'undefined' && fileOrBlob instanceof File) {
       formData.append('file', fileOrBlob);
     } else {
       formData.append('file', new File([fileOrBlob], `${(displayName || 'photo').replace(/\.[^.]+$/, '')}-framed.jpg`, { type: 'image/jpeg' }));
@@ -294,27 +304,111 @@ export default function ExactTemplatePageRenderer({
     formData.append('title', (displayName || 'photo').replace(/\.[^.]+$/, ''));
     formData.append('assetType', 'illustration');
     formData.append('chapterId', chapter.id);
+    const metadata = assetUploadMetadata(figure);
+    for (const [key, value] of Object.entries(metadata)) formData.append(key, String(value ?? ''));
     const created = await apiRequest(`/api/projects/${project.id}/assets`, {
       method: 'POST',
       body: formData
     });
+    if (!created?.asset?.id) throw new Error('The image was uploaded but its asset record could not be read. Please try again.');
     await onAssetsChanged?.();
-    const image = created?.asset?.dataUrl || created?.asset?.fileUrl;
-    if (image) applyPhotoToTarget(image, target);
-    return image;
+    return created.asset;
   };
 
-  const finishCropWithUpload = async (blob) => {
+  const applyPhotoToTarget = (url, target, metadata = {}) => {
+    if (!target || !url) return;
+    if (target.type === 'captionSlot' && target.onImageChange) {
+      target.onImageChange(url, { ...metadata, src: url });
+      return;
+    }
+    const nextCaptions = Array.from({ length: target.totalCount || 1 }, (_, index) => {
+      const old = Array.isArray(pageData.captions) ? pageData.captions[index] || {} : {};
+      if (index !== target.index) return old;
+      const nextFigure = mergeFigurePatch(captionSlotToFigure(old), { ...metadata, src: url });
+      return figureToCaptionSlot(nextFigure, old);
+    });
+    void savePageControl('captions', nextCaptions);
+  };
+
+  const applyFigureWithAccessibilityCheck = (target, nextFigure) => {
+    if (nextFigure.src && !String(nextFigure.alt || '').trim()) {
+      setFigureSession({ target: { ...target, figure: nextFigure }, figure: nextFigure });
+      return false;
+    }
+    applyPhotoToTarget(nextFigure.src, target, nextFigure);
+    return true;
+  };
+
+  const openCropSession = (target, {
+    kind = 'existing', file = null, objectUrl = null, displayName = 'page-photo.jpg', figure: figureOverride = null
+  } = {}) => {
+    if (!target) return;
+    const figure = figureOverride
+      ? mergeFigurePatch({}, figureOverride)
+      : captionSlotToFigure(target.figure || { imageUrl: target.imageUrl });
+    const sourceAssetId = kind === 'upload' ? '' : (figure.sourceAssetId || figure.assetId || '');
+    const sourceAsset = assets.find((asset) => String(asset.id) === String(sourceAssetId || ''));
+    if (sourceAssetId && figure.assetId !== sourceAssetId && !sourceAsset && !figure.sourceSrc) {
+      setUploadError('The original asset for this crop is not available. Reload the asset library before editing the crop again.');
+      return;
+    }
+    const sourceSrc = kind === 'upload' ? '' : (figure.sourceSrc || (!sourceAssetId ? figure.src : ''));
+    const resolvedSource = sourceAsset?.dataUrl || sourceAsset?.data_url || sourceAsset?.fileUrl || sourceAsset?.file_url || '';
+    const src = kind === 'upload' ? objectUrl : (resolvedSource || sourceSrc || figure.src);
+    if (!src) {
+      setUploadError('Choose or upload an image before opening the crop editor.');
+      return;
+    }
+    setUploadError('');
+    setCropSession({
+      key: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      kind,
+      src,
+      originalUrl: src,
+      objectUrl,
+      file,
+      displayName,
+      rule: target.slotRule || getImageSlotRule({}),
+      target,
+      figure,
+      assetId: kind === 'upload' ? '' : figure.assetId,
+      sourceAssetId,
+      sourceSrc,
+      initialCrop: kind === 'upload' ? null : figure.crop
+    });
+  };
+
+  const finishCropWithUpload = async (blob, size, crop) => {
     const session = cropSession;
     if (!session) return;
     setUploadingPhoto(true);
     setUploadError('');
     try {
-      await uploadImageFile(blob, session.displayName || 'framed-photo.jpg', session.target);
+      const figure = mergeFigurePatch(session.figure, { crop });
+      let sourceAssetId = session.sourceAssetId || '';
+      let sourceSrc = session.sourceSrc || '';
+      if (session.file && !sourceAssetId) {
+        const original = await createImageAsset(session.file, session.file.name, session.target, session.figure);
+        sourceAssetId = original.id;
+        sourceSrc = '';
+        setCropSession((current) => current?.key === session.key ? { ...current, sourceAssetId, sourceSrc } : current);
+      }
+      if (!sourceAssetId && !sourceSrc && session.originalUrl && !String(session.originalUrl).startsWith('blob:')) {
+        sourceSrc = session.originalUrl;
+      }
+      const derivative = await createImageAsset(blob, session.displayName || 'framed-photo.jpg', session.target, figure);
+      const image = derivative.dataUrl || derivative.data_url || derivative.fileUrl || derivative.file_url;
+      const nextFigure = mergeFigurePatch(figure, {
+        assetId: derivative.id,
+        sourceAssetId,
+        sourceSrc,
+        src: image,
+        crop: { ...crop, width: size?.width || crop.width, height: size?.height || crop.height }
+      });
+      applyFigureWithAccessibilityCheck(session.target, nextFigure);
       closeCropSession();
     } catch (error) {
-      setUploadError(error.message || 'Could not save the framed image. Please try again.');
-      closeCropSession();
+      setUploadError(error.message || 'Could not save the framed image. Your page is unchanged; you can retry or cancel.');
     } finally {
       setUploadingPhoto(false);
     }
@@ -323,19 +417,32 @@ export default function ExactTemplatePageRenderer({
   const finishCropWithOriginal = async () => {
     const session = cropSession;
     if (!session) return;
-    if (session.kind === 'upload' && session.file) {
-      setUploadingPhoto(true);
-      try {
-        await uploadImageFile(session.file, session.file.name, session.target);
-      } catch (error) {
-        setUploadError(error.message || 'Could not upload this image. Please try again.');
-      } finally {
-        setUploadingPhoto(false);
+    setUploadingPhoto(true);
+    setUploadError('');
+    try {
+      let assetId = session.sourceAssetId || session.assetId || '';
+      let sourceSrc = session.sourceSrc || '';
+      let image = session.originalUrl;
+      if (session.file && !assetId) {
+        const original = await createImageAsset(session.file, session.file.name, session.target, session.figure);
+        assetId = original.id;
+        sourceSrc = '';
+        image = original.dataUrl || original.data_url || original.fileUrl || original.file_url;
       }
-    } else if (session.originalUrl) {
-      applyPhotoToTarget(session.originalUrl, session.target);
+      const nextFigure = mergeFigurePatch(session.figure, {
+        assetId,
+        sourceAssetId: assetId,
+        sourceSrc,
+        src: image,
+        crop: null
+      });
+      applyFigureWithAccessibilityCheck(session.target, nextFigure);
+      closeCropSession();
+    } catch (error) {
+      setUploadError(error.message || 'Could not use the original image. Your page is unchanged; you can retry or cancel.');
+    } finally {
+      setUploadingPhoto(false);
     }
-    closeCropSession();
   };
 
   const triggerPhotoUpload = (target) => {
@@ -358,36 +465,20 @@ export default function ExactTemplatePageRenderer({
     setStockSearchOpen(true);
   };
 
-  const applyPhotoToTarget = (url, target) => {
-    if (!target) return;
-    if (target.type === 'captionSlot' && target.onImageChange) {
-      target.onImageChange(url);
-      return;
-    }
-    const nextCaptions = Array.from({ length: target.totalCount || 1 }, (_, index) => {
-      const old = Array.isArray(pageData.captions) ? pageData.captions[index] || {} : {};
-      return index === target.index ? { ...old, imageUrl: url } : old;
-    });
-    void savePageControl('captions', nextCaptions);
-  };
-
   const handleFileChange = (event) => {
     const file = event.target.files?.[0];
     const target = activePhotoTargetRef.current;
     event.target.value = '';
-    if (!file || !project?.id || !chapter?.id) return;
+    if (!file || !project?.id || !chapter?.id || !target) return;
     setUploadError('');
-    // Fit first, upload second: the stored photo is the framed one.
     const objectUrl = URL.createObjectURL(file);
-    setCropSession({
-      kind: 'upload',
-      src: objectUrl,
-      objectUrl,
-      file,
-      displayName: file.name,
-      rule: target?.slotRule || getImageSlotRule({}),
-      target
+    const current = captionSlotToFigure(target.figure || { imageUrl: target.imageUrl });
+    const figure = mergeFigurePatch(current, {
+      assetId: '', sourceAssetId: '', sourceSrc: '', src: '', alt: '', crop: null, rights: null
     });
+    // The original is retained when framing is applied so a later crop edit
+    // starts from the source rather than compounding an earlier rendition.
+    openCropSession(target, { kind: 'upload', file, objectUrl, displayName: file.name, figure });
   };
 
   const getCuratedPhotoSlots = (requiredCount) => {
@@ -405,18 +496,21 @@ export default function ExactTemplatePageRenderer({
 
   const renderPhotoSlot = ({ imageUrl, fallbackIndex = 0, target, heightClass = 'h-48', frameStyle = {} }) => {
     const resolvedUrl = imageUrl || defaultArtList[fallbackIndex % defaultArtList.length] || '/sample-artwork/nature-waterfall.jpg';
-    const targetWithRule = (event) => ({ ...target, slotRule: refineSlotRule(event, target, heightClass) });
+    const figure = captionSlotToFigure({ ...(target.figure || {}), imageUrl: resolvedUrl });
+    const resolvedTarget = { ...target, figure, imageUrl: resolvedUrl };
+    const targetWithRule = (event) => ({ ...resolvedTarget, slotRule: refineSlotRule(event, resolvedTarget, heightClass) });
+    const figureNumber = Number(target.index || 0) + 1;
     return (
       <div data-image-slot="true" className={`relative w-full ${heightClass} overflow-hidden group`} style={frameStyle}>
         <BookImage
           src={resolvedUrl}
-          alt="Book page artwork"
+          alt={figure.alt || richHtmlToPlainText(figure.caption) || 'Book page artwork'}
           eager={fallbackIndex === 0}
           fetchPriority={fallbackIndex === 0 ? 'high' : 'auto'}
           skeletonStyle={{ backgroundColor: `${visualTemplate.accentColor || '#B68745'}14` }}
         />
         {editable && (
-          <div className="absolute right-2 top-2 flex items-center gap-1 opacity-95">
+          <div className="absolute right-2 top-2 flex max-w-[calc(100%-1rem)] flex-wrap items-center justify-end gap-1 opacity-95">
             <button
               type="button"
               onClick={(event) => triggerPhotoUpload(targetWithRule(event))}
@@ -439,16 +533,19 @@ export default function ExactTemplatePageRenderer({
               type="button"
               onClick={(event) => {
                 const refinedTarget = targetWithRule(event);
-                setCropSession({
-                  kind: 'existing',
-                  src: resolvedUrl,
-                  originalUrl: resolvedUrl,
-                  displayName: 'page-photo.jpg',
-                  rule: refinedTarget.slotRule,
-                  target: refinedTarget
-                });
+                setFigureSession({ target: refinedTarget, figure: refinedTarget.figure });
               }}
-              aria-label="Edit image: crop and centre this photo for its frame"
+              aria-label={`Edit figure ${figureNumber} details: alternative text, caption, crop, and rights`}
+              title="Figure details and accessibility"
+              className="inline-flex items-center gap-1 rounded-lg bg-slate-900/90 px-2.5 py-1 text-[10px] font-extrabold text-white shadow"
+            >
+              <Settings2 className="h-3 w-3" />
+              <span>Figure details</span>
+            </button>
+            <button
+              type="button"
+              onClick={(event) => openCropSession(targetWithRule(event))}
+              aria-label={`Edit image ${figureNumber}: crop and centre this photo for its frame`}
               title="Crop & centre this photo for its frame"
               className="inline-flex items-center gap-1 rounded-lg bg-white/95 px-2.5 py-1 text-[10px] font-extrabold text-slate-900 shadow"
             >
@@ -459,12 +556,17 @@ export default function ExactTemplatePageRenderer({
               <select
                 aria-label="Choose an uploaded image"
                 value={imageUrl || ''}
-                onChange={(event) => applyPhotoToTarget(event.target.value, target)}
+                onChange={(event) => {
+                  const selected = assets.find((asset) => String(asset.dataUrl || asset.data_url || asset.fileUrl || asset.file_url || '') === event.target.value);
+                  if (!selected) return;
+                  const nextFigure = figureFromAsset(selected, figure);
+                  applyFigureWithAccessibilityCheck(resolvedTarget, nextFigure);
+                }}
                 className="max-w-[125px] rounded-lg bg-white/95 px-1.5 py-1 text-[10px] font-bold text-slate-900 shadow"
               >
                 <option value="">Sample art</option>
                 {assets.map((asset) => (
-                  <option key={asset.id} value={asset.dataUrl || asset.fileUrl || ''}>{asset.title || asset.originalName || asset.fileName}</option>
+                  <option key={asset.id} value={asset.dataUrl || asset.data_url || asset.fileUrl || asset.file_url || ''}>{asset.title || asset.originalName || asset.fileName || asset.filename}</option>
                 ))}
               </select>
             )}
@@ -593,26 +695,49 @@ export default function ExactTemplatePageRenderer({
         slotRule={stockSlotRule}
         onClose={() => setStockSearchOpen(false)}
         onImageSelected={(asset) => {
-          const imageUrl = asset?.dataUrl || asset?.fileUrl;
+          const imageUrl = asset?.dataUrl || asset?.data_url || asset?.fileUrl || asset?.file_url;
           if (!imageUrl) return;
-          const target = activePhotoTargetRef.current;
-          setCropSession({
+          const currentTarget = activePhotoTargetRef.current;
+          if (!currentTarget) return;
+          const target = { ...currentTarget, slotRule: stockSlotRule || currentTarget.slotRule || getImageSlotRule({}) };
+          const current = captionSlotToFigure(target.figure || { imageUrl: target.imageUrl });
+          const figure = figureFromAsset(asset, current);
+          openCropSession(target, {
             kind: 'stock',
-            src: imageUrl,
-            originalUrl: imageUrl,
             displayName: asset?.title || asset?.originalName || 'stock-photo.jpg',
-            rule: stockSlotRule || target?.slotRule || getImageSlotRule({}),
-            target
+            figure
           });
         }}
         onAssetsChanged={onAssetsChanged}
         onOpenProviderSettings={onOpenAiSettings}
       />
+      {figureSession && (
+        <FigureInspector
+          open
+          value={figureSession.figure}
+          assets={assets}
+          semanticBlock={figureSession.target.semanticBlock}
+          onCancel={() => setFigureSession(null)}
+          onSave={(nextFigure) => {
+            const target = figureSession.target;
+            if (target.onFigureChange) target.onFigureChange(nextFigure);
+            else applyPhotoToTarget(nextFigure.src, target, nextFigure);
+            setFigureSession(null);
+          }}
+          onEditCrop={(nextFigure) => {
+            const target = figureSession.target;
+            setFigureSession(null);
+            openCropSession({ ...target, figure: nextFigure }, { figure: nextFigure });
+          }}
+        />
+      )}
       {cropSession && (
         <ImageCropEditor
+          key={cropSession.key}
           open
           src={cropSession.src}
           rule={cropSession.rule}
+          initialCrop={cropSession.initialCrop}
           title={cropSession.kind === 'existing' ? 'Crop & centre this photo' : 'Fit this photo to its frame'}
           applying={uploadingPhoto}
           onCancel={closeCropSession}

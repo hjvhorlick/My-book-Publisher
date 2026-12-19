@@ -7,8 +7,9 @@ import TableInspector from './TableInspector';
 import { richHtmlToPlainText } from '../utils/richText';
 import { buildLegacyPageSavePatch } from '../../shared/legacyContent.mjs';
 import { legacyChapterToCanonical } from '../../shared/documentModel.mjs';
-import { getTableFromBlock } from '../../shared/semanticFormatting.mjs';
+import { getTableFromBlock, updateFigureBlock } from '../../shared/semanticFormatting.mjs';
 import { blockStyleToReactStyle, normalizeTable } from '../../shared/semanticSchema.mjs';
+import { captionSlotToFigure, figureToCaptionSlot, mergeFigurePatch } from '../utils/figureMetadata';
 import {
   blockCapabilityNotice,
   getCategoryBlockDescriptors
@@ -134,6 +135,8 @@ export default function TemplateStructurePageRenderer({
   const [draftTitle, setDraftTitle] = useState(chapter.title || '');
   const [draftSubtitle, setDraftSubtitle] = useState(chapter.subtitle || '');
   const [draftData, setDraftData] = useState(incomingStructuredData);
+  const draftDataRef = useRef(incomingStructuredData);
+  draftDataRef.current = draftData;
   const [hasDraftChanges, setHasDraftChanges] = useState(false);
   const [tableInspectorOpen, setTableInspectorOpen] = useState(false);
   const semanticDraftRef = useRef({});
@@ -167,9 +170,12 @@ export default function TemplateStructurePageRenderer({
   // replace text while the creator is typing.
   useEffect(() => {
     if (!hasDraftChanges) {
+      const nextData = chapter.structuredData || {};
+      draftDataRef.current = nextData;
+      semanticDraftRef.current = {};
       setDraftTitle(chapter.title || '');
       setDraftSubtitle(chapter.subtitle || '');
-      setDraftData(chapter.structuredData || {});
+      setDraftData(nextData);
     }
   }, [chapter.updatedAt, chapter.title, chapter.subtitle]);
 
@@ -200,7 +206,9 @@ export default function TemplateStructurePageRenderer({
 
   const saveBlock = (key, value) => {
     if (!editable) return;
-    setDraftData((previous) => ({ ...previous, [key]: value }));
+    const nextData = { ...draftDataRef.current, [key]: value };
+    draftDataRef.current = nextData;
+    setDraftData(nextData);
     markDraftDirty();
   };
 
@@ -218,16 +226,43 @@ export default function TemplateStructurePageRenderer({
     markDraftDirty();
   };
 
-  const saveCaption = (index, key, value) => {
+  const saveFigureSlot = (index, patch) => {
     if (!editable) return;
-    setDraftData((previous) => {
-      const currentSlots = buildPhotoSlots(previous, detailSlotCount);
-      const nextSlots = currentSlots.map((slot, slotIndex) =>
-        slotIndex === index ? { ...slot, [key]: value } : slot
-      );
-      return { ...previous, captions: nextSlots };
-    });
+    const currentSlots = buildPhotoSlots(draftDataRef.current, detailSlotCount);
+    if (!currentSlots[index]) return;
+    const nextFigure = mergeFigurePatch(captionSlotToFigure(currentSlots[index]), patch);
+    const nextSlots = currentSlots.map((slot, slotIndex) => slotIndex === index
+      ? figureToCaptionSlot(nextFigure, slot)
+      : slot);
+    const nextData = { ...draftDataRef.current, captions: nextSlots };
+    draftDataRef.current = nextData;
+    setDraftData(nextData);
+
+    const block = canonicalPage?.blocks?.find((item) => (item.props?.field || item.compatibility?.field) === 'captions');
+    if (block) {
+      const previousOperation = semanticDraftRef.current.captions || { id: block.id };
+      const baseBlock = {
+        ...block,
+        props: { ...(block.props || {}), ...(previousOperation.props || {}), value: nextSlots }
+      };
+      const updated = updateFigureBlock(baseBlock, index, nextFigure);
+      semanticDraftRef.current = {
+        ...semanticDraftRef.current,
+        captions: { ...previousOperation, id: block.id, props: updated.props }
+      };
+    }
     markDraftDirty();
+  };
+
+  const saveCaption = (index, key, value) => {
+    const patch = key === 'title'
+      ? { caption: value }
+      : key === 'imageUrl'
+        ? { src: value }
+        : ['alt', 'altText'].includes(key)
+          ? { alt: value }
+          : { [key]: value };
+    saveFigureSlot(index, patch);
   };
 
   const updateTitle = (value) => {
@@ -734,6 +769,8 @@ export default function TemplateStructurePageRenderer({
       slot.imageUrl ||
       (index === 0 ? sd.heroImageUrl : '') ||
       undefined;
+    const semanticBlock = canonicalPage?.blocks?.find((item) => (item.props?.field || item.compatibility?.field) === 'captions') || null;
+    const figure = captionSlotToFigure({ ...slot, imageUrl });
     return (
       <div
         key={`photo-slot-${index}-${totalCount}`}
@@ -758,7 +795,13 @@ export default function TemplateStructurePageRenderer({
               totalCount,
               shape,
               slotRule: getImageSlotRule({ heightClass, shape }),
-              onImageChange: (url) => saveCaption(index, 'imageUrl', url)
+              figure,
+              semanticBlock,
+              onFigureChange: (nextFigure) => {
+                saveFigureSlot(index, nextFigure);
+                queueMicrotask(() => handleDraftBlur());
+              },
+              onImageChange: (url, metadata = {}) => saveFigureSlot(index, { ...metadata, src: url })
             },
             heightClass,
             shape,

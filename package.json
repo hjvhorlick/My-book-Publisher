@@ -11,6 +11,8 @@
     "test": "vitest run",
     "phase1:fixtures": "node scripts/phase1-fixture-check.mjs",
     "phase1:measure": "npm run build && node scripts/phase1-measure.mjs",
+    "phase3:artifacts": "PHASE3_ARTIFACT_DIR=data/phase-3-artifacts vitest run tests/phase3SemanticFormatting.test.js --reporter=dot",
+    "phase3:inspect": "node scripts/phase3-inspect.mjs",
     "artwork:prepare": "node scripts/prepare-sample-artwork.mjs",
     "artwork:gallery": "node scripts/build-artwork-gallery.mjs"
   },

@@ -512,15 +512,17 @@ function stripHtmlToText(value = '') {
 }
 
 function imageCaptionText(image, { altFallback = false } = {}) {
-  const caption = stripHtmlToText(image?.caption || (altFallback ? image?.alt : '') || '');
+  const caption = stripHtmlToText(image?.caption || '');
+  const alternative = altFallback ? stripHtmlToText(image?.alt || '') : '';
   const location = stripHtmlToText(image?.location || '');
   const base = [caption, location].filter(Boolean).join(' — ');
+  const altFallbackText = alternative && alternative !== caption ? `Alternative text: ${alternative}` : '';
   const rights = image?.rights || {};
-  const attribution = [rights.creator, rights.license, rights.sourceUrl, rights.note]
+  const attribution = [rights.creator, rights.license, rights.licenseUrl, rights.sourceUrl, rights.note]
     .map((value) => stripHtmlToText(value || ''))
     .filter(Boolean)
     .join(' · ');
-  return [base, attribution ? `Rights: ${attribution}` : ''].filter(Boolean).join(' — ');
+  return [base, altFallbackText, attribution ? `Rights: ${attribution}` : ''].filter(Boolean).join(' — ');
 }
 
 function parsedStructuredData(ch) {

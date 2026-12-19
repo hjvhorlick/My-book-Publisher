@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, Trash2, X } from 'lucide-react';
 import {
@@ -7,6 +7,7 @@ import {
 } from '../../shared/semanticSchema.mjs';
 import BlockStyleInspector from './BlockStyleInspector';
 import FormatCapabilityMatrix from './FormatCapabilityMatrix';
+import useDialogFocus from '../utils/useDialogFocus';
 
 const emptyTable = () => normalizeTable({ caption: '', headers: ['Column 1'], rows: [['']], summary: '' });
 
@@ -17,6 +18,16 @@ export default function TableInspector({ open = false, value, semanticBlock, onC
   });
   const [style, setStyle] = useState(() => ({ ...(semanticBlock?.style || {}) }));
   const [error, setError] = useState('');
+  const dialogRef = useDialogFocus(open, onCancel);
+
+  useEffect(() => {
+    if (!open) return;
+    const table = normalizeTable(value || {});
+    setDraft(table.headers.length || table.rows.length ? table : emptyTable());
+    setStyle({ ...(semanticBlock?.style || {}) });
+    setError('');
+  }, [open]);
+
   if (!open) return null;
 
   const update = (patch) => setDraft((current) => normalizeTable({ ...current, ...patch }));
@@ -59,7 +70,7 @@ export default function TableInspector({ open = false, value, semanticBlock, onC
   const dialog = (
     <div className="fixed inset-0 z-[82] flex items-center justify-center p-3 sm:p-6" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel?.(); }}>
       <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm" />
-      <section role="dialog" aria-modal="true" aria-labelledby="table-inspector-title" className="relative z-10 flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-stone-200 bg-[#F7F3EC] shadow-2xl dark:border-stone-700 dark:bg-[#171410]">
+      <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="table-inspector-title" tabIndex={-1} className="relative z-10 flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-stone-200 bg-[#F7F3EC] shadow-2xl outline-none dark:border-stone-700 dark:bg-[#171410]">
         <header className="flex items-start justify-between gap-3 border-b border-stone-200 px-5 py-4 dark:border-stone-700">
           <div>
             <h2 id="table-inspector-title" className="text-lg font-extrabold text-stone-900 dark:text-stone-50">Semantic table</h2>
@@ -71,7 +82,7 @@ export default function TableInspector({ open = false, value, semanticBlock, onC
           {error && <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800">{error}</p>}
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-xs font-bold text-stone-700 dark:text-stone-200">Caption
-              <input aria-label="Table caption" value={draft.caption} onChange={(event) => update({ caption: event.target.value })} className="mt-1 min-h-10 w-full rounded-lg border border-stone-300 bg-white px-3 text-sm font-normal dark:border-stone-600 dark:bg-stone-800" />
+              <input data-autofocus aria-label="Table caption" value={draft.caption} onChange={(event) => update({ caption: event.target.value })} className="mt-1 min-h-10 w-full rounded-lg border border-stone-300 bg-white px-3 text-sm font-normal dark:border-stone-600 dark:bg-stone-800" />
             </label>
             <label className="text-xs font-bold text-stone-700 dark:text-stone-200">Accessible summary
               <input aria-label="Table summary" value={draft.summary} onChange={(event) => update({ summary: event.target.value })} className="mt-1 min-h-10 w-full rounded-lg border border-stone-300 bg-white px-3 text-sm font-normal dark:border-stone-600 dark:bg-stone-800" />

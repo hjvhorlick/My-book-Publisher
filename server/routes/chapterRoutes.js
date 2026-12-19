@@ -18,7 +18,7 @@ const {
 
 const router = express.Router({ mergeParams: true });
 const modelSynchronizeCanonical = model.synchronizeCanonicalCompatibility;
-const { canonicalPageHasSemanticBlocks } = require('../../shared/semanticFormatting.mjs');
+const { applyCanonicalSemanticPatch, canonicalPageHasSemanticBlocks } = require('../../shared/semanticFormatting.mjs');
 
 function defaultStructuredDataForSection(sectionType, title) {
   if (sectionType === 'recipe') {
@@ -347,7 +347,8 @@ router.put('/:chapterId', requireAuth, (req, res) => {
     createSnapshot = false,
     snapshotLabel = 'Saved checkpoint',
     expectedVersion,
-    canonicalData
+    canonicalData,
+    semanticPatch
   } = req.body || {};
 
   if (expectedVersion !== undefined && (!Number.isInteger(Number(expectedVersion)) || Number(expectedVersion) !== Number(cur.version || 1))) {
@@ -397,10 +398,16 @@ router.put('/:chapterId', requireAuth, (req, res) => {
       }
     }
 
+    let canonicalInput = canonicalData;
+    if (semanticPatch !== undefined) {
+      const baseCanonical = canonicalInput || storedCanonical || canonicalForChapter(chapterFromRow(cur));
+      canonicalInput = applyCanonicalSemanticPatch(baseCanonical, semanticPatch);
+    }
+
     let derivedCanonical = null;
-    if (canonicalData !== undefined) {
+    if (canonicalInput !== undefined) {
       try {
-        derivedCanonical = deriveFromCanonical(canonicalData, formatChapterRow(cur));
+        derivedCanonical = deriveFromCanonical(canonicalInput, formatChapterRow(cur));
         nextSectionType = derivedCanonical.sectionType || nextSectionType;
         nextLayoutId = derivedCanonical.layoutId || nextLayoutId;
       } catch (error) {
@@ -433,7 +440,7 @@ router.put('/:chapterId', requireAuth, (req, res) => {
           : page
       ));
     }
-    const derivedHasSemantics = Boolean(derivedCanonical && (canonicalData.pages || []).some(canonicalPageHasSemanticBlocks));
+    const derivedHasSemantics = Boolean(derivedCanonical && (canonicalInput.pages || []).some(canonicalPageHasSemanticBlocks));
     if (nextSectionType === 'recipe' && (structuredData || derivedCanonical) && !derivedHasSemantics) {
       nextHtml = syncStructuredContentToHtml('recipe', mergedStructured, nextHtml);
     }
@@ -475,7 +482,7 @@ router.put('/:chapterId', requireAuth, (req, res) => {
     };
     nextRow.word_count = collectChapterContent(nextRow).wordCount;
     const canonicalToStore = derivedCanonical
-      ? modelSynchronizeCanonical(canonicalData, chapterFromRow(nextRow))
+      ? modelSynchronizeCanonical(canonicalInput, chapterFromRow(nextRow))
       : canonicalForChapter(chapterFromRow(nextRow), storedCanonical);
     nextRow.canonical_data_json = serializeCanonical(canonicalToStore);
 
@@ -535,6 +542,9 @@ router.put('/:chapterId', requireAuth, (req, res) => {
       wordCountSource: 'shared-document-traversal'
     });
   } catch (error) {
+    if (error.code === 'INVALID_SEMANTIC_PATCH') {
+      return res.status(400).json({ error: error.message, code: error.code });
+    }
     if (error.code === 'REVISION_CONFLICT') {
       const latest = db.prepare('SELECT * FROM chapters WHERE id = ? AND project_id = ?').get(cur.id, req.params.projectId);
       return res.status(409).json({

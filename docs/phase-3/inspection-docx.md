@@ -14,7 +14,9 @@ Status: **automated structural inspection passed; manual application inspection 
 - figure alternative text, caption, and rights attribution; and
 - authored cover wording as real text.
 
-The complete suite result is 157/157 tests across 34 files.
+`scripts/phase3-inspect.mjs` additionally checks that DOCX XML/relationship parts are well-formed, native drop-cap/table-header/image-alt structures remain present, the external hyperlink relationship exists, and independent Mammoth extraction retains authored content and readable fallbacks. These checks are part of the latest **14/14 structural-check** result. The complete suite result is **177/177 tests across 39 files**.
+
+Reproduce with `npm run phase3:artifacts && npm run phase3:inspect`. Generated files and `inspection-results.json` are under the Git-ignored `data/phase-3-artifacts/` directory.
 
 ## Manual inspection still required
 
@@ -24,4 +26,4 @@ The complete suite result is 157/157 tests across 34 files.
 - [ ] Follow the external hyperlink and verify image alternative text with Word's accessibility tools.
 - [ ] Record application names/versions, date, inspector, findings, and corrective commits here.
 
-No manual Word/LibreOffice or accessibility inspection has been performed in this checkpoint.
+No manual Word/LibreOffice or accessibility inspection has been performed in this checkpoint. Mammoth extraction and XML checks do not establish Word rendering, pagination, or assistive-technology behavior.
