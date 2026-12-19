@@ -1,11 +1,13 @@
 const express = require('express');
-const { db } = require('../db');
+const { db, sanitizeRichHtmlServer } = require('../db');
 const { requireAuth, verifyProjectOwnership } = require('../auth');
 const { encryptCredential, decryptCredential } = require('../aiCredentialCrypto');
 const {
   PROVIDERS,
+  isPlaceholderKey,
   listModelsWithProvider,
   generateWithProvider,
+  recognizeHandwritingWithProvider,
   trimToWordLimit,
   countWords
 } = require('../aiProviders');
@@ -27,11 +29,13 @@ function formatProviderSettings(userId) {
   return Object.values(PROVIDERS).map((provider, index) => {
     const row = rowById.get(provider.id);
     let keyLastFour = '';
+    let hasValidStoredKey = false;
     if (row?.encrypted_api_key) {
       try {
         const decrypted = decryptCredential(row.encrypted_api_key);
-        if (decrypted && decrypted.length >= 10 && !decrypted.includes('\n') && !decrypted.includes(' ')) {
+        if (!isPlaceholderKey(decrypted)) {
           keyLastFour = decrypted.slice(-4);
+          hasValidStoredKey = true;
         } else {
           keyLastFour = '••••';
         }
@@ -39,14 +43,16 @@ function formatProviderSettings(userId) {
         keyLastFour = '????';
       }
     }
+    const envAvailable = provider.id === 'gemini' && !isPlaceholderKey(envGeminiKey);
     return {
       id: provider.id,
       name: provider.name,
-      description: provider.id === 'gemini' && envGeminiKey
+      supportsVision: Boolean(provider.supportsVision || provider.id === 'gemini'),
+      description: provider.id === 'gemini' && envAvailable
         ? 'Environment key detected. It is selected only when no account provider is configured; availability and cost are not verified.'
         : provider.description,
-      configured: Boolean(row?.encrypted_api_key),
-      keyLastFour,
+      configured: hasValidStoredKey,
+      keyLastFour: hasValidStoredKey ? keyLastFour : '',
       model: row?.model || provider.defaultModel,
       priority: Number(row?.priority || index + 1),
       usage: {
@@ -167,7 +173,7 @@ router.post('/providers/:providerId/models', requireAuth, async (req, res) => {
       effectiveKey = '';
     }
   }
-  if (provider.id === 'gemini' && (!effectiveKey || effectiveKey.includes(' ') || effectiveKey.includes('\n'))) {
+  if (provider.id === 'gemini' && isPlaceholderKey(effectiveKey)) {
     effectiveKey = envGeminiKey || effectiveKey;
   }
   if (!effectiveKey) {
@@ -203,7 +209,7 @@ router.post('/providers/:providerId/test', requireAuth, async (req, res) => {
     } catch {
       key = '';
     }
-    if (provider.id === 'gemini' && (!key || key.includes(' ') || key.includes('\n') || key.length < 12)) {
+    if (provider.id === 'gemini' && isPlaceholderKey(key)) {
       key = envGeminiKey || key;
     }
     const result = await generateWithProvider({
@@ -221,24 +227,59 @@ router.post('/providers/:providerId/test', requireAuth, async (req, res) => {
   }
 });
 
+function buildCandidateProviderRows(userId, { preferredProvider = 'auto', visionOnly = false } = {}) {
+  let rows = getProviderRows(userId)
+    .filter((row) => Boolean(row.encrypted_api_key) && Boolean(PROVIDERS[row.provider]))
+    .filter((row) => !visionOnly || row.provider === 'openai' || row.provider === 'gemini');
+
+  const envGeminiKey = process.env.GEMINI_API_KEY || '';
+  if (!isPlaceholderKey(envGeminiKey) && !rows.some((row) => row.provider === 'gemini')) {
+    rows.push({
+      user_id: userId,
+      provider: 'gemini',
+      encrypted_api_key: encryptCredential(envGeminiKey),
+      model: PROVIDERS.gemini.defaultModel,
+      priority: 99
+    });
+  }
+
+  if (preferredProvider && preferredProvider !== 'auto' && PROVIDERS[preferredProvider]) {
+    rows = [
+      ...rows.filter((row) => row.provider === preferredProvider),
+      ...rows.filter((row) => row.provider !== preferredProvider)
+    ];
+  } else if (visionOnly) {
+    rows = [
+      ...rows.filter((row) => row.provider === 'openai'),
+      ...rows.filter((row) => row.provider !== 'openai')
+    ];
+  }
+  return rows;
+}
+
+function resolveProviderKey(row, providerId) {
+  let key = '';
+  try {
+    key = decryptCredential(row.encrypted_api_key);
+  } catch {
+    key = '';
+  }
+  if (providerId === 'gemini' && isPlaceholderKey(key)) {
+    key = process.env.GEMINI_API_KEY || key;
+  }
+  return key;
+}
+
 router.post('/generate', requireAuth, async (req, res) => {
   const prompt = String(req.body?.prompt || '').trim();
   const maxWords = Math.max(1, Math.min(500, Math.floor(Number(req.body?.maxWords) || 120)));
+  const preferredProvider = String(req.body?.provider || 'auto').trim().toLowerCase();
+  const responseFormat = req.body?.responseFormat === 'html' ? 'html' : 'plain';
   if (prompt.length < 20 || prompt.length > 16000) {
     return res.status(400).json({ error: 'The generated prompt must be between 20 and 16,000 characters.' });
   }
 
-  let configuredRows = getProviderRows(req.user.id)
-    .filter((row) => Boolean(row.encrypted_api_key) && Boolean(PROVIDERS[row.provider]));
-  if (configuredRows.length === 0 && process.env.GEMINI_API_KEY) {
-    configuredRows = [{
-      user_id: req.user.id,
-      provider: 'gemini',
-      encrypted_api_key: encryptCredential(process.env.GEMINI_API_KEY),
-      model: 'gemini-3.8-flash',
-      priority: 1
-    }];
-  }
+  const configuredRows = buildCandidateProviderRows(req.user.id, { preferredProvider });
   if (configuredRows.length === 0) {
     return res.status(409).json({ error: 'Set up an AI provider in the header before generating text.' });
   }
@@ -248,27 +289,46 @@ router.post('/generate', requireAuth, async (req, res) => {
   for (const row of configuredRows) {
     const provider = PROVIDERS[row.provider];
     try {
-      let key = '';
-      try {
-        key = decryptCredential(row.encrypted_api_key);
-      } catch {
-        key = '';
-      }
-      if (provider.id === 'gemini' && (!key || key.includes(' ') || key.includes('\n') || key.length < 12)) {
-        key = process.env.GEMINI_API_KEY || key;
+      const key = resolveProviderKey(row, provider.id);
+      if (isPlaceholderKey(key)) {
+        throw new Error(`${provider.name} API key is missing or still a placeholder.`);
       }
       const result = await generateWithProvider({
         providerId: provider.id,
         apiKey: key,
         model: row.model,
         prompt,
-        maxWords
+        maxWords,
+        responseFormat
       });
-      const text = trimToWordLimit(result.text, maxWords);
       const usage = result.usage || { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
       recordProviderSuccess(req.user.id, provider.id, usage);
+
+      if (responseFormat === 'html') {
+        const unfenced = String(result.text || '')
+          .replace(/^```(?:html)?\s*/i, '')
+          .replace(/\s*```$/i, '')
+          .trim();
+        const html = sanitizeRichHtmlServer(unfenced);
+        const plain = stripHtml(html);
+        return res.json({
+          text: plain,
+          html,
+          responseFormat: 'html',
+          wordCount: countWords(plain),
+          maxWords,
+          provider: provider.id,
+          providerName: provider.name,
+          model: result.model,
+          fallbackProviders,
+          usage
+        });
+      }
+
+      const text = trimToWordLimit(result.text, maxWords);
       return res.json({
         text,
+        responseFormat: 'plain',
         wordCount: countWords(text),
         maxWords,
         provider: provider.id,
@@ -294,6 +354,63 @@ router.post('/generate', requireAuth, async (req, res) => {
     error: allQuotaLimited
       ? 'All configured AI providers are out of quota or rate-limited. Add a fallback provider or try again later.'
       : `AI generation failed${finalError ? ` with ${finalError.provider}: ${finalError.message}` : '.'}`,
+    triedProviders: providerErrors.map(({ provider }) => provider)
+  });
+});
+
+const HANDWRITING_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/;
+const MAX_HANDWRITING_IMAGE_LENGTH = 2_800_000;
+
+router.post('/recognize-handwriting', requireAuth, async (req, res) => {
+  const imageDataUrl = String(req.body?.imageDataUrl || '').trim();
+  if (!imageDataUrl || imageDataUrl.length > MAX_HANDWRITING_IMAGE_LENGTH || !HANDWRITING_DATA_URL_RE.test(imageDataUrl)) {
+    return res.status(400).json({ error: 'Provide a valid PNG, JPEG, or WebP handwriting image under 2 MB.' });
+  }
+  const preferredProvider = String(req.body?.provider || 'auto').trim().toLowerCase();
+  const existingContext = String(req.body?.existingContext || '').slice(0, 240);
+  const language = String(req.body?.language || '').slice(0, 40);
+
+  const configuredRows = buildCandidateProviderRows(req.user.id, { preferredProvider, visionOnly: true });
+  if (configuredRows.length === 0) {
+    return res.status(409).json({
+      error: 'Connect OpenAI (ChatGPT) or Google Gemini in API settings to convert handwriting into text.'
+    });
+  }
+
+  const providerErrors = [];
+  for (const row of configuredRows) {
+    const provider = PROVIDERS[row.provider];
+    try {
+      const key = resolveProviderKey(row, provider.id);
+      if (isPlaceholderKey(key)) {
+        throw new Error(`${provider.name} API key is missing or still a placeholder.`);
+      }
+      const result = await recognizeHandwritingWithProvider({
+        providerId: provider.id,
+        apiKey: key,
+        model: row.model,
+        imageDataUrl,
+        existingContext,
+        language
+      });
+      const usage = result.usage || { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+      recordProviderSuccess(req.user.id, provider.id, usage);
+      return res.json({
+        text: result.text || '',
+        provider: provider.id,
+        providerName: provider.name,
+        model: result.model,
+        usage
+      });
+    } catch (error) {
+      recordProviderError(req.user.id, provider.id, error);
+      providerErrors.push({ provider: provider.name, message: error.message });
+    }
+  }
+
+  const finalError = providerErrors[providerErrors.length - 1];
+  return res.status(502).json({
+    error: `Handwriting recognition failed${finalError ? ` with ${finalError.provider}: ${finalError.message}` : '.'}`,
     triedProviders: providerErrors.map(({ provider }) => provider)
   });
 });

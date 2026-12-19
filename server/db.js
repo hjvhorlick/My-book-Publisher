@@ -382,6 +382,7 @@ function initDatabase() {
   if (isDemoModeEnabled() && process.env.GEMINI_API_KEY) {
     try {
       const { encryptCredential, decryptCredential } = require('./aiCredentialCrypto');
+      const { isPlaceholderKey } = require('./aiProviders');
       const claraRow = db.prepare('SELECT encrypted_api_key FROM ai_provider_settings WHERE user_id = ? AND provider = ?').get('user-demo-clara', 'gemini');
       let shouldSeedKey = false;
       if (!claraRow) {
@@ -389,7 +390,7 @@ function initDatabase() {
       } else {
         try {
           const dec = decryptCredential(claraRow.encrypted_api_key);
-          if (dec.includes(' ') || dec.length > 80 || dec.length < 15) {
+          if (isPlaceholderKey(dec)) {
             shouldSeedKey = true;
           }
         } catch {

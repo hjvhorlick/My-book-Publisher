@@ -25,13 +25,14 @@ const PROVIDERS = Object.freeze({
   },
   openai: {
     id: 'openai',
-    name: 'OpenAI',
+    name: 'OpenAI (ChatGPT)',
     kind: 'openai-compatible',
     endpoint: 'https://api.openai.com/v1/responses',
     modelsEndpoint: 'https://api.openai.com/v1/models',
     defaultModel: 'gpt-5-mini',
+    supportsVision: true,
     priceType: 'paid',
-    description: 'Paid API usage; choose a current low-cost text model in your account.'
+    description: 'Powers real-time stylus handwriting recognition, writing ideas, text correction, and formatting polish via ChatGPT API.'
   }
 });
 
@@ -44,6 +45,35 @@ const SYSTEM_INSTRUCTIONS = [
   'For instructional, health, safety, legal, financial, or recipe content, use cautious wording and do not present unsupported specifics as verified facts.',
   'Return plain text. The editor will apply formatting and store this content in the requested field.'
 ].join(' ');
+
+const HTML_SYSTEM_INSTRUCTIONS = [
+  'You are an expert, careful book editor and book interior typesetter.',
+  'Return only clean semantic HTML suitable for a book page block.',
+  'Allowed HTML tags only: <p>, <h3>, <ul>, <ol>, <li>, <blockquote>, <strong>, <em>, <br>.',
+  'Do not include <html>, <body>, <script>, <style>, inline styles, links, headings larger than <h3>, markdown code fences, or editorial commentary.',
+  'Preserve the author’s meaning, facts, and voice while improving visual rhythm, structure, emphasis, and readability.',
+  'Respect the maximum word count strictly.'
+].join(' ');
+
+const HANDWRITING_SYSTEM_INSTRUCTIONS = [
+  'You are a precise handwriting OCR transcriber for a book writing app.',
+  'Transcribe the handwritten characters in the image exactly as written.',
+  'Return ONLY the transcribed text — no quotation marks, no labels, no explanations, no markdown.',
+  'Preserve natural capitalization, apostrophes, hyphens, and punctuation. If a single word or short fragment is written, do not add extra punctuation or invent words.',
+  'If the image is blank, contains only stray marks, or has no legible handwriting, return an empty string.'
+].join(' ');
+
+const PLACEHOLDER_KEY_RE = /^(MY_|YOUR_|PLACEHOLDER|REPLACE_ME|INSERT_|EXAMPLE|ENTER_|ADD_YOUR|SK-PLACEHOLDER)/i;
+
+function isPlaceholderKey(value) {
+  const trimmed = String(value || '').trim();
+  if (!trimmed) return true;
+  if (/\s/.test(trimmed)) return true;
+  if (trimmed.length < 12 || trimmed.length > 200) return true;
+  if (PLACEHOLDER_KEY_RE.test(trimmed)) return true;
+  if (/^(test[-_]?key|changeme|none|null|undefined)$/i.test(trimmed)) return true;
+  return false;
+}
 
 function usageFromResponse(providerId, payload) {
   if (providerId === 'gemini') {
@@ -96,21 +126,21 @@ async function requestProviderUrl(url, options) {
   } catch (error) {
     const hostname = new URL(url).hostname;
     const target = hostname === 'generativelanguage.googleapis.com' ? 'Google Gemini API' : hostname;
-    const reason = error?.name === 'TimeoutError' || error?.name === 'AbortError'
-      ? 'timed out'
-      : 'could not be reached';
+    const isTimeout = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+    const reason = isTimeout ? 'timed out' : 'could not be reached';
     const networkError = new Error(`The ${target} at ${hostname} ${reason}. This server needs outbound HTTPS access to ${hostname}.`);
+    networkError.timedOut = isTimeout;
     networkError.cause = error;
     throw networkError;
   }
 }
 
-async function postJson(url, headers, body) {
+async function postJson(url, headers, body, timeoutMs = 45_000) {
   const response = await requestProviderUrl(url, {
     method: 'POST',
     headers,
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(45_000)
+    signal: AbortSignal.timeout(timeoutMs)
   });
   let payload = {};
   try {
@@ -174,10 +204,11 @@ async function listModelsWithProvider({ providerId, apiKey }) {
   return models;
 }
 
-async function generateWithProvider({ providerId, apiKey, model, prompt, maxWords }) {
+async function generateWithProvider({ providerId, apiKey, model, prompt, maxWords, responseFormat = 'plain' }) {
   const provider = PROVIDERS[providerId];
   if (!provider) throw new Error('Unsupported AI provider.');
-  const outputTokens = Math.max(256, Math.min(4096, Math.ceil(maxWords * 2.1) + 80));
+  const outputTokens = Math.max(256, Math.min(4096, Math.ceil(maxWords * (responseFormat === 'html' ? 3.2 : 2.1)) + 100));
+  const systemInstructions = responseFormat === 'html' ? HTML_SYSTEM_INSTRUCTIONS : SYSTEM_INSTRUCTIONS;
   const userPrompt = `${prompt}\n\nFinal requirement: return no more than ${maxWords} words.`;
   let payload;
 
@@ -189,7 +220,7 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
       'gemini-3.1-flash-lite'
     ].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
 
-    const effectiveKey = (apiKey && !apiKey.includes(' ') && !apiKey.includes('\n') && apiKey.length >= 12)
+    const effectiveKey = !isPlaceholderKey(apiKey)
       ? apiKey
       : (process.env.GEMINI_API_KEY || apiKey);
 
@@ -205,14 +236,14 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
           'x-goog-api-key': effectiveKey,
           'User-Agent': 'aistudio-build'
         }, {
-          systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTIONS }] },
+          systemInstruction: { parts: [{ text: systemInstructions }] },
           contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
           generationConfig: {
             maxOutputTokens: usesGemini3 ? Math.max(outputTokens, 1024) : outputTokens,
             responseMimeType: 'text/plain',
             ...(usesGemini3 ? { thinkingConfig: { thinkingLevel: 'low' } } : {})
           }
-        });
+        }, 30_000);
         successfulModel = currentModel;
         break;
       } catch (err) {
@@ -220,7 +251,8 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
         if (isQuotaOrRateError(err.status, err.message)) {
           throw err;
         }
-        if (err.status === 503 || err.status === 404 || /high demand|temporarily unavailable/i.test(err.message)) {
+        const isTimeout = Boolean(err.timedOut || /timed out/i.test(err.message) || err.cause?.name === 'TimeoutError' || err.cause?.name === 'AbortError');
+        if (isTimeout || err.status === 503 || err.status === 404 || /high demand|temporarily unavailable/i.test(err.message)) {
           continue;
         }
         if ((err.status === 400 || err.status === 403) && process.env.GEMINI_API_KEY && effectiveKey !== process.env.GEMINI_API_KEY) {
@@ -230,14 +262,14 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
               'x-goog-api-key': process.env.GEMINI_API_KEY,
               'User-Agent': 'aistudio-build'
             }, {
-              systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTIONS }] },
+              systemInstruction: { parts: [{ text: systemInstructions }] },
               contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
               generationConfig: {
                 maxOutputTokens: usesGemini3 ? Math.max(outputTokens, 1024) : outputTokens,
                 responseMimeType: 'text/plain',
                 ...(usesGemini3 ? { thinkingConfig: { thinkingLevel: 'low' } } : {})
               }
-            });
+            }, 30_000);
             successfulModel = currentModel;
             break;
           } catch (retryErr) {
@@ -265,7 +297,7 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
       Authorization: `Bearer ${apiKey}`
     }, {
       model,
-      instructions: SYSTEM_INSTRUCTIONS,
+      instructions: systemInstructions,
       input: userPrompt,
       max_output_tokens: outputTokens
     });
@@ -276,7 +308,7 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
     }, {
       model,
       messages: [
-        { role: 'system', content: SYSTEM_INSTRUCTIONS },
+        { role: 'system', content: systemInstructions },
         { role: 'user', content: userPrompt }
       ],
       temperature: 0.7,
@@ -290,6 +322,137 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
     text,
     usage: usageFromResponse(providerId, payload),
     model
+  };
+}
+
+function parseImageDataUrl(imageDataUrl) {
+  const match = String(imageDataUrl || '').match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return null;
+  return { mimeType: match[1], base64: match[2] };
+}
+
+function cleanRecognizedText(raw) {
+  return String(raw || '')
+    .replace(/^```[\w]*\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .replace(/\s*\n\s*/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+async function recognizeHandwritingWithProvider({ providerId, apiKey, model, imageDataUrl, existingContext = '', language = '' }) {
+  const provider = PROVIDERS[providerId];
+  if (!provider) throw new Error('Unsupported AI provider.');
+  if (providerId !== 'openai' && providerId !== 'gemini') {
+    throw new Error(`${provider.name} does not support vision handwriting recognition.`);
+  }
+  const parsed = parseImageDataUrl(imageDataUrl);
+  if (!parsed) throw new Error('Invalid handwriting image format.');
+
+  const contextLines = ['Transcribe the handwritten text in this image accurately.'];
+  if (language) contextLines.push(`Language hint: ${String(language).slice(0, 40)}.`);
+  if (existingContext) {
+    contextLines.push(`Surrounding text already typed (for punctuation/casing continuity only — do NOT repeat it): "${String(existingContext).slice(-200)}"`);
+  }
+  const userPrompt = contextLines.join('\n');
+
+  if (providerId === 'openai') {
+    const candidateModels = [model, 'gpt-4o-mini']
+      .filter((m, idx, arr) => m && arr.indexOf(m) === idx);
+    let payload = null;
+    let successfulModel = model;
+    let lastError = null;
+
+    for (const currentModel of candidateModels) {
+      try {
+        payload = await postJson(provider.endpoint, {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`
+        }, {
+          model: currentModel,
+          instructions: HANDWRITING_SYSTEM_INSTRUCTIONS,
+          input: [{
+            role: 'user',
+            content: [
+              { type: 'input_text', text: userPrompt },
+              { type: 'input_image', image_url: imageDataUrl }
+            ]
+          }],
+          max_output_tokens: 256
+        }, 25_000);
+        successfulModel = currentModel;
+        break;
+      } catch (err) {
+        lastError = err;
+        if (isQuotaOrRateError(err.status, err.message)) throw err;
+        if (err.status === 400 || err.status === 404) continue;
+        throw err;
+      }
+    }
+    if (!payload && lastError) throw lastError;
+    return {
+      text: cleanRecognizedText(responseText('openai', payload)),
+      usage: usageFromResponse('openai', payload),
+      model: successfulModel
+    };
+  }
+
+  // Gemini Vision handwriting OCR
+  const candidateModels = [
+    model,
+    'gemini-3.1-flash-lite',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash'
+  ].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
+
+  const effectiveKey = !isPlaceholderKey(apiKey)
+    ? apiKey
+    : (process.env.GEMINI_API_KEY || apiKey);
+
+  let payload = null;
+  let successfulModel = model;
+  let lastError = null;
+
+  for (const currentModel of candidateModels) {
+    const usesGemini3 = /^gemini-3\./i.test(currentModel);
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(currentModel)}:generateContent`;
+    try {
+      payload = await postJson(url, {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': effectiveKey,
+        'User-Agent': 'aistudio-build'
+      }, {
+        systemInstruction: { parts: [{ text: HANDWRITING_SYSTEM_INSTRUCTIONS }] },
+        contents: [{
+          role: 'user',
+          parts: [
+            { text: userPrompt },
+            { inline_data: { mime_type: parsed.mimeType, data: parsed.base64 } }
+          ]
+        }],
+        generationConfig: {
+          maxOutputTokens: usesGemini3 ? 512 : 256,
+          responseMimeType: 'text/plain',
+          ...(usesGemini3 ? { thinkingConfig: { thinkingLevel: 'low' } } : {})
+        }
+      }, 25_000);
+      successfulModel = currentModel;
+      break;
+    } catch (err) {
+      lastError = err;
+      if (isQuotaOrRateError(err.status, err.message)) throw err;
+      const isTimeout = Boolean(err.timedOut || /timed out/i.test(err.message) || err.cause?.name === 'TimeoutError' || err.cause?.name === 'AbortError');
+      if (isTimeout || err.status === 503 || err.status === 404 || /high demand|temporarily unavailable/i.test(err.message)) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  if (!payload && lastError) throw lastError;
+  return {
+    text: cleanRecognizedText(responseText('gemini', payload)),
+    usage: usageFromResponse('gemini', payload),
+    model: successfulModel
   };
 }
 
@@ -308,8 +471,12 @@ function countWords(value) {
 module.exports = {
   PROVIDERS,
   SYSTEM_INSTRUCTIONS,
+  HTML_SYSTEM_INSTRUCTIONS,
+  HANDWRITING_SYSTEM_INSTRUCTIONS,
+  isPlaceholderKey,
   listModelsWithProvider,
   generateWithProvider,
+  recognizeHandwritingWithProvider,
   isQuotaOrRateError,
   trimToWordLimit,
   countWords

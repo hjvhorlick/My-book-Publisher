@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  AlignCenter, AlignLeft, AlignRight, Bold, Eraser, Highlighter, Italic, Link, List, ListOrdered,
-  LoaderCircle, Redo2, Scissors, Sparkles, SpellCheck, Strikethrough, Subscript, Superscript, Underline,
+  AlignCenter, AlignLeft, AlignRight, Bold, Eraser, Highlighter, Italic, Lightbulb, Link, List, ListOrdered,
+  LoaderCircle, Paintbrush, PenTool, Redo2, Scissors, Sparkles, SpellCheck, Strikethrough, Subscript, Superscript, Underline,
   Undo2, Unlink, WandSparkles, X
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
@@ -18,6 +18,7 @@ import { normalizeBlockStyle, sanitizeLinkHref } from '../../shared/semanticSche
 import BlockStyleInspector from './BlockStyleInspector';
 import BlockPropertiesInspector, { getBlockPropertyDraft } from './BlockPropertiesInspector';
 import FormatCapabilityMatrix from './FormatCapabilityMatrix';
+import StylusHandwritingPad from './StylusHandwritingPad';
 import TextLookPicker from './TextLookPicker';
 import useDialogFocus from '../utils/useDialogFocus';
 
@@ -42,6 +43,32 @@ function propertyWordCount(type, props) {
   return text ? text.split(/\s+/).length : 0;
 }
 
+function parseIdeaLines(text = '') {
+  return String(text || '')
+    .split(/\n+/)
+    .map((line) => line.replace(/^\s*(?:\d+[.)]\s*|[-*•]\s*)/, '').trim())
+    .filter((line) => line.length >= 6)
+    .slice(0, 4);
+}
+
+function appendPlainFragment(existing = '', fragment = '', singleLine = false) {
+  const cleanFrag = String(fragment || '').trim();
+  if (!cleanFrag) return existing;
+  const base = String(existing || '');
+  if (!base.trim()) return cleanFrag;
+  const needsSpace = !/\s$/.test(base) && !/^[,.;:!?)]/.test(cleanFrag);
+  const sep = needsSpace ? ' ' : '';
+  const combined = `${base}${sep}${cleanFrag}`;
+  return singleLine ? combined.replace(/\s+/g, ' ') : combined;
+}
+
+function escapeHtmlText(text = '') {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 /**
  * The one professional editor for every text block on a template page.
  *
@@ -62,6 +89,7 @@ export default function BlockTextEditor({
   placeholder = '',
   editorStyle = {},
   aiConfigured = false,
+  aiProviders = null,
   aiContext = {},
   onOpenAiSettings,
   onCancel,
@@ -88,6 +116,15 @@ export default function BlockTextEditor({
   const [aiResult, setAiResult] = useState(null);
   const [aiHistory, setAiHistory] = useState([]);
   const [customInstructions, setCustomInstructions] = useState('');
+  const [stylusOpen, setStylusOpen] = useState(false);
+  const [lastStylusUndo, setLastStylusUndo] = useState(null);
+  const [providerList, setProviderList] = useState(() => Array.isArray(aiProviders) ? aiProviders : []);
+  const [selectedProvider, setSelectedProvider] = useState(() => {
+    if (Array.isArray(aiProviders) && aiProviders.some((p) => p.id === 'openai' && p.configured)) {
+      return 'openai';
+    }
+    return 'auto';
+  });
   const aiRequestId = useRef(0);
   const [linkDraft, setLinkDraft] = useState('');
   const [showLinkInput, setShowLinkInput] = useState(false);
@@ -127,6 +164,25 @@ export default function BlockTextEditor({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
+
+  const providersLoadedRef = useRef(Array.isArray(aiProviders));
+  const loadProvidersIfNeeded = () => {
+    if (!aiConfigured || providersLoadedRef.current) return;
+    providersLoadedRef.current = true;
+    const req = apiRequest('/api/ai/providers');
+    if (!req || typeof req.then !== 'function') return;
+    req
+      .then((res) => {
+        const list = Array.isArray(res?.providers) ? res.providers : [];
+        setProviderList(list);
+        if (list.some((p) => p.id === 'openai' && p.configured)) {
+          setSelectedProvider((curr) => (curr === 'auto' ? 'openai' : curr));
+        }
+      })
+      .catch(() => {
+        providersLoadedRef.current = false;
+      });
+  };
 
   if (!open) return null;
 
@@ -237,8 +293,63 @@ export default function BlockTextEditor({
     setPropsDraft(nextProps);
   };
 
-  const runAi = async (action) => {
-    if (aiBusy || aiResult) {
+  const handleStylusInsert = (rawText) => {
+    const clean = String(rawText || '').trim();
+    if (!clean) return;
+    setNotice('');
+    if (isPlain) {
+      const currentWords = plainDraft.split(/\s+/).filter(Boolean).length;
+      const remaining = textWordBudget - currentWords;
+      const toInsert = remaining > 0 ? trimPlainTextToWordLimit(clean, remaining) : '';
+      if (!toInsert) {
+        setNotice(`This space is full (maximum ${safeRule.maxWords} words). Remove words or use Trim to fit.`);
+        return;
+      }
+      if (toInsert !== clean) {
+        setNotice(`Your handwritten words were shortened to fit this space (maximum ${safeRule.maxWords} words).`);
+      }
+      setLastStylusUndo({ kind: 'plain', previous: plainDraft, text: toInsert });
+      setPlainDraft((prev) => appendPlainFragment(prev, toInsert, safeRule.singleLine));
+    } else {
+      const currentHtml = readRichDraft();
+      const currentWords = countRichTextWords(currentHtml);
+      const remaining = textWordBudget - currentWords;
+      const toInsert = remaining > 0 ? trimPlainTextToWordLimit(clean, remaining) : '';
+      if (!toInsert) {
+        setNotice(`This space is full (maximum ${safeRule.maxWords} words). Remove words or use Trim to fit.`);
+        return;
+      }
+      if (toInsert !== clean) {
+        setNotice(`Your handwritten words were shortened to fit this space (maximum ${safeRule.maxWords} words).`);
+      }
+      setLastStylusUndo({ kind: 'rich', previous: currentHtml, text: toInsert });
+      const escaped = escapeHtmlText(toInsert);
+      let nextHtml;
+      if (!currentHtml.trim()) {
+        nextHtml = `<p>${escaped}</p>`;
+      } else if (/<\/p>\s*$/i.test(currentHtml)) {
+        const inner = currentHtml.replace(/<\/p>\s*$/i, '');
+        const sep = /\s$/.test(inner) || /^[,.;:!?)]/.test(toInsert) ? '' : ' ';
+        nextHtml = `${inner}${sep}${escaped}</p>`;
+      } else {
+        nextHtml = `${currentHtml} ${escaped}`;
+      }
+      setRichDraft(sanitizeRichHtml(nextHtml));
+    }
+  };
+
+  const handleStylusUndo = () => {
+    if (!lastStylusUndo) return;
+    if (lastStylusUndo.kind === 'plain') {
+      setPlainDraft(lastStylusUndo.previous);
+    } else {
+      setRichDraft(lastStylusUndo.previous);
+    }
+    setLastStylusUndo(null);
+  };
+
+  const runAi = async (action, extraText = '') => {
+    if (aiBusy || (aiResult && action !== 'write')) {
       setAiError(aiResult ? 'Accept, append, or reject the pending suggestion before requesting another refinement.' : 'Wait for the current AI request to finish.');
       return;
     }
@@ -250,14 +361,17 @@ export default function BlockTextEditor({
       if (textWordBudget < 1) {
         throw new Error('Block properties use the full word budget. Shorten the attribution or callout heading before using writing help.');
       }
-      if (action !== 'write' && !draftText.trim()) {
+      if (action !== 'write' && action !== 'ideas' && !draftText.trim()) {
         throw new Error('Write some text before requesting a refinement.');
       }
-      const textWordLimit = textWordBudget;
+      let textWordLimit = textWordBudget;
+      let responseFormat = 'plain';
       const instruction = action === 'refine' ? customInstructions.trim() : {
         improve: 'Improve the wording: clearer, more polished, same meaning and same facts. Do not add new facts, names, dates, or claims.',
         shorten: `Shorten the text to between ${Math.min(safeRule.idealMinWords, textWordLimit)} and ${textWordLimit} words so it fits its space on the page. Keep the most important points and natural sentence endings.`,
-        grammar: 'Fix spelling, grammar, and punctuation only. Keep the author’s words, voice, and order wherever they are already correct.'
+        grammar: 'Fix spelling, grammar, and punctuation only. Keep the author’s words, voice, and order wherever they are already correct.',
+        ideas: 'Suggest 3 concise writing ideas tailored to this book block.',
+        format: 'Polish the visual layout using clean semantic HTML (<p>, <h3>, <ul>, <ol>, <li>, <blockquote>, <strong>, <em>).'
       }[action] || '';
       let prompt;
       if (action === 'write') {
@@ -266,8 +380,30 @@ export default function BlockTextEditor({
           fieldLabel,
           maxWords: textWordLimit,
           idealMinWords: Math.min(safeRule.idealMinWords, textWordLimit),
-          currentText: draftText
+          currentText: extraText ? `${draftText}\n\nSelected idea to draft: ${extraText}`.trim() : draftText
         });
+      } else if (action === 'ideas') {
+        textWordLimit = Math.min(200, Math.max(80, textWordBudget));
+        prompt = [
+          `Book: ${aiContext.bookTitle || aiContext.project?.title || 'the current book'}`,
+          `Page block: ${fieldLabel} (${safeRule.formatLabel})`,
+          `Block guidance: ${safeRule.guidance}`,
+          draftText ? `Current draft context:\n${draftText}` : 'The author has not written anything in this block yet.',
+          'Task: Suggest exactly 3 concise, compelling writing ideas tailored to this book block.',
+          'Format: Return 3 numbered lines (1. ..., 2. ..., 3. ...). Each line should be 1 short sentence describing a concrete angle or opening.'
+        ].join('\n');
+      } else if (action === 'format') {
+        responseFormat = 'html';
+        prompt = [
+          `Book: ${aiContext.bookTitle || aiContext.project?.title || 'the current book'}`,
+          `Page block: ${fieldLabel} (${safeRule.formatLabel})`,
+          `Block guidance: ${safeRule.guidance}`,
+          `Task: ${instruction} Preserve the author’s facts and voice while fixing spelling/punctuation.`,
+          `Hard limit: no more than ${textWordLimit} words.`,
+          '',
+          'Author text:',
+          draftText
+        ].join('\n');
       } else if (action === 'refine') {
         prompt = buildCustomRefinementPrompt({
           aiContext,
@@ -295,14 +431,22 @@ export default function BlockTextEditor({
       const requestId = ++aiRequestId.current;
       const data = await apiRequest('/api/ai/generate', {
         method: 'POST',
-        body: { prompt, maxWords: textWordLimit }
+        body: { prompt, maxWords: textWordLimit, provider: selectedProvider, responseFormat }
       });
-      if (!data?.text?.trim()) throw new Error('The AI provider returned an empty suggestion. Your draft is unchanged.');
+      if (!data?.text?.trim() && !data?.html?.trim()) {
+        throw new Error('The AI provider returned an empty suggestion. Your draft is unchanged.');
+      }
+      const actionLabels = {
+        ...AI_REFINEMENT_ACTION_LABELS,
+        ideas: 'Writing ideas',
+        format: 'Make it look good'
+      };
       setAiResult({
         ...data,
         id: requestId,
         action,
-        actionLabel: AI_REFINEMENT_ACTION_LABELS[action] || 'AI suggestion',
+        ideas: action === 'ideas' ? parseIdeaLines(data?.text) : [],
+        actionLabel: actionLabels[action] || 'AI suggestion',
         instruction,
         sourceText: draftText,
         status: 'pending'
@@ -322,10 +466,17 @@ export default function BlockTextEditor({
   };
 
   const applyAiResult = (mode) => {
-    if (!aiResult?.text) return;
+    if (!aiResult?.text && !aiResult?.html) return;
     const currentText = currentDraftText();
     if (mode !== 'append' && currentText.trim() !== aiResult.sourceText.trim()) {
       setAiError('The draft changed while this suggestion was pending. Reject it and request a fresh refinement so your newer edits are not overwritten.');
+      return;
+    }
+    if (aiResult.action === 'format' && aiResult.html && !isPlain) {
+      const safeHtml = trimRichHtmlToWordLimit(sanitizeRichHtml(aiResult.html), textWordBudget);
+      setRichDraft(safeHtml);
+      finishAiReview('accepted', richHtmlToPlainText(safeHtml));
+      setNotice('Applied polished book formatting. Review the draft, then choose Done to place it on the page.');
       return;
     }
     const currentWords = currentText.split(/\s+/).filter(Boolean).length;
@@ -444,6 +595,45 @@ export default function BlockTextEditor({
               {notice}
             </p>
           )}
+
+          {/* Stylus live handwriting-to-text toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setStylusOpen((v) => {
+                  if (!v) loadProvidersIfNeeded();
+                  return !v;
+                });
+              }}
+              aria-pressed={stylusOpen}
+              className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${
+                stylusOpen
+                  ? 'border-amber-800 bg-amber-800 text-amber-50 shadow-sm'
+                  : 'border-stone-300 bg-white text-stone-700 hover:border-amber-600 hover:text-amber-800 dark:border-stone-600 dark:bg-stone-800 dark:text-stone-200'
+              }`}
+            >
+              <PenTool className="h-3.5 w-3.5" />
+              {stylusOpen ? 'Hide stylus pad' : 'Stylus Write'}
+            </button>
+            {stylusOpen && (
+              <span className="text-[10px] text-stone-500 dark:text-stone-400">
+                Handwritten words type straight into the box below.
+              </span>
+            )}
+          </div>
+
+          <StylusHandwritingPad
+            open={stylusOpen}
+            onInsertText={handleStylusInsert}
+            onUndoLast={lastStylusUndo ? handleStylusUndo : null}
+            lastInsertedText={lastStylusUndo?.text || ''}
+            existingContext={currentDraftText()}
+            provider={selectedProvider}
+            aiConfigured={aiConfigured}
+            onOpenAiSettings={onOpenAiSettings}
+            onClose={() => setStylusOpen(false)}
+          />
 
           {/* Formatting tools live here — never on the printed page */}
           {!isPlain && (
@@ -603,7 +793,32 @@ export default function BlockTextEditor({
               <h3 className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-stone-700 dark:text-stone-200">
                 <Sparkles className="h-3.5 w-3.5 text-amber-700" /> Writing help
               </h3>
-              <span className="text-[10px] text-stone-500 dark:text-stone-400">Always written to fit: {safeRule.idealMinWords}–{safeRule.maxWords} words</span>
+              <div className="flex flex-wrap items-center gap-2">
+                {aiConfigured && (
+                  <label className="inline-flex items-center gap-1 text-[10px] font-bold text-stone-600 dark:text-stone-300">
+                    <span className="sr-only">AI assistant provider</span>
+                    <select
+                      aria-label="AI assistant provider"
+                      value={selectedProvider}
+                      onFocus={loadProvidersIfNeeded}
+                      onChange={(event) => setSelectedProvider(event.target.value)}
+                      className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-[10px] font-bold text-stone-700 dark:border-stone-600 dark:bg-stone-800 dark:text-stone-200"
+                    >
+                      <option value="auto">Auto (best connected)</option>
+                      {[
+                        { id: 'openai', label: 'OpenAI (ChatGPT)' },
+                        { id: 'gemini', label: 'Google Gemini' },
+                        { id: 'groq', label: 'Groq' }
+                      ].map((opt) => {
+                        const match = providerList.find((p) => p.id === opt.id);
+                        const suffix = match ? (match.configured ? ' · ready' : ' · not connected') : '';
+                        return <option key={opt.id} value={opt.id}>{opt.label}{suffix}</option>;
+                      })}
+                    </select>
+                  </label>
+                )}
+                <span className="text-[10px] text-stone-500 dark:text-stone-400">Always written to fit: {safeRule.idealMinWords}–{safeRule.maxWords} words</span>
+              </div>
             </div>
             {aiConfigured ? (
               <div className="mt-2.5 space-y-3">
@@ -611,6 +826,10 @@ export default function BlockTextEditor({
                   <button type="button" disabled={Boolean(aiBusy) || Boolean(aiResult)} onClick={() => runAi('write')} className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-amber-800 px-3 text-xs font-bold text-white transition hover:bg-amber-700 disabled:opacity-50">
                     {aiBusy === 'write' ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <WandSparkles className="h-3.5 w-3.5" />}
                     Write with AI
+                  </button>
+                  <button type="button" disabled={Boolean(aiBusy) || Boolean(aiResult)} onClick={() => runAi('ideas')} className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-amber-400 bg-amber-50 px-3 text-xs font-bold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+                    {aiBusy === 'ideas' ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Lightbulb className="h-3.5 w-3.5" />}
+                    Writing ideas
                   </button>
                   <button type="button" disabled={Boolean(aiBusy) || Boolean(aiResult) || wordCount === 0} onClick={() => runAi('improve')} className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 text-xs font-bold text-stone-700 transition hover:border-amber-600 disabled:opacity-50 dark:border-stone-600 dark:bg-stone-800 dark:text-stone-200">
                     {aiBusy === 'improve' ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
@@ -624,6 +843,12 @@ export default function BlockTextEditor({
                     {aiBusy === 'grammar' ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <SpellCheck className="h-3.5 w-3.5" />}
                     Fix spelling &amp; grammar
                   </button>
+                  {!isPlain && (
+                    <button type="button" disabled={Boolean(aiBusy) || Boolean(aiResult) || wordCount === 0} onClick={() => runAi('format')} className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 text-xs font-bold text-stone-700 transition hover:border-amber-600 disabled:opacity-50 dark:border-stone-600 dark:bg-stone-800 dark:text-stone-200">
+                      {aiBusy === 'format' ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Paintbrush className="h-3.5 w-3.5" />}
+                      Make it look good
+                    </button>
+                  )}
                 </div>
                 <form
                   className="rounded-xl border border-stone-300 bg-white/70 p-2.5 dark:border-stone-600 dark:bg-stone-800/60"
@@ -639,7 +864,7 @@ export default function BlockTextEditor({
                     rows={2}
                     maxLength={2000}
                     disabled={Boolean(aiBusy) || Boolean(aiResult)}
-                    placeholder="For example: Make the opening more suspenseful, keep every fact, and do not add dialogue."
+                    placeholder="Ask ChatGPT or AI: e.g. Clean up my handwritten notes, make the opening more suspenseful, and keep every fact."
                     className="mt-1 min-h-16 w-full resize-y rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs leading-relaxed text-stone-800 outline-none focus:border-amber-700 disabled:opacity-60 dark:border-stone-600 dark:bg-stone-900 dark:text-stone-100"
                   />
                   <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
@@ -662,13 +887,36 @@ export default function BlockTextEditor({
                   <>
                     {' '}— or{' '}
                     <button type="button" onClick={onOpenAiSettings} className="font-bold text-amber-800 underline underline-offset-2 dark:text-amber-300">connect an AI provider</button>
-                    {' '}to have drafts written to fit this space.
+                    {' '}to convert stylus handwriting and have drafts written to fit this space.
                   </>
                 ) : '.'}
               </p>
             )}
             {aiError && <p role="alert" className="mt-2 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-[11px] font-semibold text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-200">{aiError}</p>}
-            {aiResult && (
+            {aiResult && aiResult.action === 'ideas' && (
+              <div className="mt-3 space-y-2 rounded-xl border border-amber-300 bg-white p-3 dark:border-amber-800 dark:bg-[#211D17]" aria-label="Pending AI suggestion">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold text-stone-500 dark:text-stone-400">
+                  <span>Writing ideas · {aiResult.providerName} · {aiResult.model}</span>
+                  <button type="button" onClick={rejectAiResult} className="font-bold text-stone-500 hover:underline">Dismiss</button>
+                </div>
+                <div className="space-y-2">
+                  {(aiResult.ideas?.length ? aiResult.ideas : [aiResult.text]).map((idea, idx) => (
+                    <div key={idx} className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50 p-2.5 dark:border-stone-700 dark:bg-stone-900/60">
+                      <p className="min-w-0 flex-1 text-xs leading-relaxed text-stone-800 dark:text-stone-100">{idea}</p>
+                      <button
+                        type="button"
+                        disabled={Boolean(aiBusy)}
+                        onClick={() => runAi('write', idea)}
+                        className="shrink-0 rounded-lg bg-amber-800 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                      >
+                        Draft this
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {aiResult && aiResult.action !== 'ideas' && (
               <div className="mt-3 space-y-2 rounded-xl border border-amber-300 bg-white p-3 dark:border-amber-800 dark:bg-[#211D17]" aria-label="Pending AI suggestion">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold text-stone-500 dark:text-stone-400">
                   <span>Pending review · {aiResult.actionLabel} · {aiResult.providerName} · {aiResult.model}</span>
@@ -681,14 +929,26 @@ export default function BlockTextEditor({
                     <p className="mt-2 max-h-32 overflow-y-auto whitespace-pre-wrap text-xs text-stone-700 dark:text-stone-200">{aiResult.sourceText}</p>
                   </details>
                   <div className="rounded-lg bg-amber-50 p-2 dark:bg-amber-950/30">
-                    <div className="text-[11px] font-bold text-stone-600 dark:text-stone-300">Proposed text</div>
-                    <p className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-stone-800 dark:text-stone-100" style={{ fontFamily: 'Georgia, serif' }}>{aiResult.text}</p>
+                    <div className="text-[11px] font-bold text-stone-600 dark:text-stone-300">{aiResult.action === 'format' ? 'Styled preview' : 'Proposed text'}</div>
+                    {aiResult.action === 'format' && aiResult.html ? (
+                      <div
+                        className="rich-preview mt-1 max-h-40 overflow-y-auto text-xs leading-relaxed text-stone-800 dark:text-stone-100"
+                        style={{ fontFamily: 'Georgia, serif' }}
+                        dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(aiResult.html) }}
+                      />
+                    ) : (
+                      <p className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-stone-800 dark:text-stone-100" style={{ fontFamily: 'Georgia, serif' }}>{aiResult.text}</p>
+                    )}
                   </div>
                 </div>
                 <p className="text-[10px] text-stone-500 dark:text-stone-400">Nothing changes until you choose an action. Done is locked while this suggestion is pending.</p>
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => applyAiResult('replace')} className="min-h-9 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-stone-700 dark:bg-amber-800">Accept replacement</button>
-                  <button type="button" onClick={() => applyAiResult('append')} className="min-h-9 rounded-lg border border-stone-300 px-3 py-1.5 text-xs font-bold text-stone-700 hover:border-amber-600 dark:border-stone-600 dark:text-stone-200">Append to draft</button>
+                  <button type="button" onClick={() => applyAiResult('replace')} className="min-h-9 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-stone-700 dark:bg-amber-800">
+                    {aiResult.action === 'format' ? 'Apply look' : 'Accept replacement'}
+                  </button>
+                  {aiResult.action !== 'format' && (
+                    <button type="button" onClick={() => applyAiResult('append')} className="min-h-9 rounded-lg border border-stone-300 px-3 py-1.5 text-xs font-bold text-stone-700 hover:border-amber-600 dark:border-stone-600 dark:text-stone-200">Append to draft</button>
+                  )}
                   <button type="button" onClick={rejectAiResult} className="min-h-9 rounded-lg px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-950/30">Reject suggestion</button>
                 </div>
               </div>

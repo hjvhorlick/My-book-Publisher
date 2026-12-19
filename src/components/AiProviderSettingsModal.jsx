@@ -364,7 +364,7 @@ export default function AiProviderSettingsModal({ open, onClose, onConfiguredCha
               <KeyRound className="h-5 w-5 text-[#F5C451]" /> AI and image provider keys
             </h2>
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#F3D78B]">
-              Add your Gemini or OpenAI key for writing assistance; the existing fallback order is used for drafts and custom refinements. Pexels and Pixabay image-search keys are managed below; all keys are encrypted on this server.
+              Connect OpenAI (ChatGPT) for real-time stylus handwriting recognition, writing ideas, custom refinements, and formatting polish — or Google Gemini for writing and handwriting recognition. Pexels and Pixabay image-search keys are managed below; all keys are encrypted on this server.
             </p>
           </div>
           <button type="button" aria-label="Close API key settings" onClick={onClose} disabled={Boolean(busyId)} className="rounded-xl p-2 text-[#FDE08D] hover:bg-white/10 disabled:opacity-40">
@@ -385,7 +385,8 @@ export default function AiProviderSettingsModal({ open, onClose, onConfiguredCha
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm font-bold text-[#FDE08D]">{provider.name}</h3>
-                      {provider.id === 'gemini' && <span className="rounded-full border border-amber-200/35 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-100">Recommended for your test</span>}
+                      {provider.id === 'openai' && <span className="rounded-full border border-emerald-300/40 bg-emerald-950/50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-emerald-100">Stylus OCR + ChatGPT Polish</span>}
+                      {provider.id === 'gemini' && <span className="rounded-full border border-amber-200/35 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-100">Writing + Handwriting</span>}
                       <span className={`rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider ${provider.configured ? 'bg-emerald-900/60 text-emerald-200' : 'bg-slate-800 text-slate-300'}`}>
                         {provider.configured ? `Configured · •••• ${provider.keyLastFour}` : 'Not configured'}
                       </span>
