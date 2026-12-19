@@ -16,6 +16,7 @@ import { executeRichTextCommand, saveEditorSelection } from '../utils/richTextCo
 import { normalizeBlockStyle, sanitizeLinkHref } from '../../shared/semanticSchema.mjs';
 import BlockStyleInspector from './BlockStyleInspector';
 import FormatCapabilityMatrix from './FormatCapabilityMatrix';
+import useDialogFocus from '../utils/useDialogFocus';
 
 const TEXT_COLORS = ['#1E293B', '#7C2D12', '#B45309', '#14532D', '#1D4ED8', '#6D28D9', '#9D174D', '#57534E'];
 
@@ -77,6 +78,7 @@ export default function BlockTextEditor({
   const editorRef = useRef(null);
   const selectionRef = useRef(null);
   const initialHtmlRef = useRef(isPlain ? '' : normalizeRichHtml(value || ''));
+  const dialogRef = useDialogFocus(open, () => { if (!aiBusy) onCancel?.(); });
 
   const wordCount = isPlain
     ? plainDraft.split(/\s+/).filter(Boolean).length
@@ -98,7 +100,6 @@ export default function BlockTextEditor({
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (event) => {
-      if (event.key === 'Escape') { event.preventDefault(); onCancel?.(); }
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); handleDone(); }
     };
     window.addEventListener('keydown', onKey);
@@ -137,10 +138,14 @@ export default function BlockTextEditor({
       setNotice('Enter a valid HTTP, HTTPS, email, relative, or same-page link.');
       return;
     }
-    applyCommand('createLink', href);
+    const applied = applyCommand('createLink', href);
+    if (!applied) {
+      setNotice('The browser could not add this link. Select the link text again and retry; your words are unchanged.');
+      return;
+    }
     setLinkDraft('');
     setShowLinkInput(false);
-    setNotice('Link added. Its destination is preserved in supported exports.');
+    setNotice('Link added. Its destination is preserved in supported exports; same-page links use the stated DOCX/PDF fallback.');
   };
 
   const handlePaste = (event) => {
@@ -284,10 +289,12 @@ export default function BlockTextEditor({
     >
       <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm" />
       <section
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="block-editor-title"
-        className="relative z-10 flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-stone-200 bg-[#F7F3EC] shadow-2xl dark:border-stone-700 dark:bg-[#171410]"
+        tabIndex={-1}
+        className="relative z-10 flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-stone-200 bg-[#F7F3EC] shadow-2xl outline-none dark:border-stone-700 dark:bg-[#171410]"
       >
         <header className="flex items-start justify-between gap-3 border-b border-stone-200 px-5 py-4 dark:border-stone-700">
           <div className="min-w-0">
@@ -450,6 +457,7 @@ export default function BlockTextEditor({
           {/* The paper */}
           {isPlain ? (
             <textarea
+              data-autofocus
               aria-label={`${fieldLabel} text`}
               value={plainDraft}
               rows={safeRule.singleLine ? 2 : Math.min(10, Math.max(3, safeRule.rows))}
@@ -463,6 +471,7 @@ export default function BlockTextEditor({
           ) : (
             <div
               ref={editorRef}
+              data-autofocus
               role="textbox"
               aria-multiline="true"
               aria-label={`${fieldLabel} editor`}

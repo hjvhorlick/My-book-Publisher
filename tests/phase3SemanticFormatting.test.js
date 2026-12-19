@@ -132,7 +132,7 @@ function figureChapter() {
     assetId: 'asset-figure-1', src: VALID_PNG, alt: 'Accessible alternative',
     caption: 'Accessible caption', location: 'Benoni',
     crop: { zoom: 1.25, focalX: 0.4, focalY: 0.6, sourceRect: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 } },
-    rights: { creator: 'A. Photographer', license: 'CC BY 4.0', sourceUrl: 'https://example.com/photo', note: 'Permission recorded' }
+    rights: { creator: 'A. Photographer', license: 'CC BY 4.0', licenseUrl: 'https://example.com/license', sourceUrl: 'https://example.com/photo', note: 'Permission recorded' }
   });
   const edited = applyCanonicalSemanticPatch(canonical, { pageId: page.id, blocks: [{ id: block.id, props: updated.props }] });
   return semanticRow(legacy, edited);
@@ -203,6 +203,13 @@ describe('Phase 3 DOCX/PDF/EPUB semantic exports', () => {
     docxZip = await JSZip.loadAsync(docx);
     epubZip = await JSZip.loadAsync(epub);
     pdfBuffer = pdf;
+    if (process.env.PHASE3_ARTIFACT_DIR) {
+      const artifactDir = path.resolve(process.env.PHASE3_ARTIFACT_DIR);
+      fs.mkdirSync(artifactDir, { recursive: true });
+      fs.writeFileSync(path.join(artifactDir, 'semantic.docx'), docx);
+      fs.writeFileSync(path.join(artifactDir, 'semantic.pdf'), pdf);
+      fs.writeFileSync(path.join(artifactDir, 'semantic.epub'), epub);
+    }
   }, 30000);
 
   it('writes inline marks, links, block styles, drop cap, and a semantic DOCX table', async () => {
@@ -223,6 +230,9 @@ describe('Phase 3 DOCX/PDF/EPUB semantic exports', () => {
     expect(xml).toContain('Semantic header cells');
     expect(xml).toContain('Summary: Two plans compared by benefit.');
     expect(xml).toContain('Real cover words');
+    expect(xml).toContain('descr="Accessible alternative"');
+    expect(xml).toContain('A. Photographer');
+    expect(xml).toContain('https://example.com/license');
     expect(rels).toContain('https://example.com');
   });
 
@@ -246,6 +256,7 @@ describe('Phase 3 DOCX/PDF/EPUB semantic exports', () => {
     expect(figure).toContain('Accessible caption');
     expect(figure).toContain('A. Photographer');
     expect(figure).toContain('CC BY 4.0');
+    expect(figure).toContain('https://example.com/license');
     expect(figure).toContain('data-asset-id="asset-figure-1"');
   });
 
@@ -306,6 +317,135 @@ describe('Phase 3 browser payload and chapter API round-trip', () => {
     expect(xhtml).toContain('margin-bottom:12pt');
     expect(xhtml).toContain('text-align:right');
     expect(xhtml).toContain('data-keep-with-next="true"');
+
+    const directValue = '<p>Direct <strong>API</strong> text with <a href="https://example.com/direct">a link</a>.</p>';
+    const savedCanonicalBlock = saved.body.chapter.canonicalData.pages[0].blocks.find((item) => item.id === block.id);
+    const directSaved = await request(app).put(`/api/projects/${projectId}/chapters/${chapterId}`).set(auth).send({
+      expectedVersion: saved.body.version,
+      // Style operations are complete snapshots; an empty object resets inheritance.
+      semanticPatch: { pageId: page.id, blocks: [{ id: block.id, props: { value: directValue }, style: { ...savedCanonicalBlock.style, spaceAfterPt: 18 } }] }
+    });
+    expect(directSaved.status, JSON.stringify(directSaved.body)).toBe(200);
+    const directBlock = directSaved.body.chapter.canonicalData.pages[0].blocks.find((item) => item.id === block.id);
+    expect(directBlock.props.value).toBe(directValue);
+    expect(directBlock.props.sourceHtml).toBe(directValue);
+    expect(directBlock.style).toMatchObject({ spaceAfterPt: 18, alignment: 'right', keepWithNext: true });
+    expect(directBlock.children).toEqual(expect.arrayContaining([
+      expect.objectContaining({ text: 'API', marks: ['bold'] }),
+      expect.objectContaining({ text: 'a link', marks: [{ type: 'link', href: 'https://example.com/direct' }] })
+    ]));
+    expect(directSaved.body.chapter.contentHtml).toContain('Direct <strong>API</strong> text');
+    expect(directSaved.body.chapter.contentHtml).toContain('margin-bottom:18pt');
+
+    const invalid = await request(app).put(`/api/projects/${projectId}/chapters/${chapterId}`).set(auth).send({
+      expectedVersion: directSaved.body.version,
+      semanticPatch: { pageId: page.id, blocks: [{ id: 'missing-block', props: { value: 'Must not save' } }] }
+    });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.code).toBe('INVALID_SEMANTIC_PATCH');
+    const afterInvalid = await request(app).get(`/api/projects/${projectId}`).set(auth);
+    const afterInvalidChapter = afterInvalid.body.chapters.find((item) => item.id === chapterId);
+    expect(afterInvalidChapter.version).toBe(directSaved.body.version);
+    expect(afterInvalidChapter.canonicalData.pages[0].blocks.find((item) => item.id === block.id).props.value).toBe(directValue);
+  }, 30000);
+
+  it('persists a photo figure with crop, source/rendition assets, alt, caption, and rights', async () => {
+    const { createApp } = require('../server/index');
+    const app = createApp();
+    const registration = await request(app).post('/api/auth/register').send({
+      email: 'phase3-figure@example.com', password: 'StrongPassword123!', name: 'Figure Author'
+    });
+    const auth = { Authorization: `Bearer ${registration.body.token}` };
+    const created = await request(app).post('/api/projects').set(auth).send({
+      title: 'Semantic figure API fixture', templateId: 'blank-manuscript', publicationType: 'photobook', bookType: 'photobook',
+      customChapters: [{
+        stageKey: 'chapter-1', title: 'API photo spread', sectionType: 'photo_spread', layoutId: 'photo-gallery-grid',
+        contentHtml: '<p>Gallery note</p>',
+        structuredData: { pages: [{ id: 'page-api-figure', contentHtml: '<p>Gallery note</p>', structuredData: {
+          curatorialNote: '<p>Gallery note</p>', pageStructure: 0,
+          captions: [{ imageUrl: VALID_PNG, title: 'Original caption', altText: 'Original alt' }]
+        } }] }
+      }]
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const projectId = created.body.project.id;
+    const chapterId = created.body.chapters[0].id;
+    const imageBuffer = Buffer.from(VALID_PNG.split(',')[1], 'base64');
+    const originalUpload = await request(app).post(`/api/projects/${projectId}/assets`).set(auth)
+      .attach('file', imageBuffer, 'original.png')
+      .field('altText', 'Original asset alt')
+      .field('creatorAttribution', 'A. Photographer')
+      .field('licenseType', 'cc_by')
+      .field('licenseUrl', 'https://example.com/license');
+    const renditionUpload = await request(app).post(`/api/projects/${projectId}/assets`).set(auth)
+      .attach('file', imageBuffer, 'rendition.png')
+      .field('altText', 'Accessible alternative')
+      .field('creatorAttribution', 'A. Photographer')
+      .field('licenseType', 'cc_by')
+      .field('licenseUrl', 'https://example.com/license');
+    expect(originalUpload.status).toBe(201);
+    expect(renditionUpload.status).toBe(201);
+    const originalAsset = originalUpload.body.asset;
+    const renditionAsset = renditionUpload.body.asset;
+
+    const detail = await request(app).get(`/api/projects/${projectId}`).set(auth);
+    const chapter = detail.body.chapters.find((item) => item.id === chapterId);
+    const canonical = chapter.canonicalData || legacyChapterToCanonical(chapter, { categoryId: 'photobook' });
+    const page = canonical.pages[0];
+    const block = page.blocks.find((item) => item.props.field === 'captions');
+    const updated = updateFigureBlock(block, 0, {
+      assetId: renditionAsset.id,
+      sourceAssetId: originalAsset.id,
+      sourceSrc: '',
+      src: renditionAsset.dataUrl,
+      alt: 'Accessible alternative',
+      caption: 'Accessible caption',
+      location: 'Benoni',
+      crop: { zoom: 1.25, offsetX: 0.05, offsetY: -0.02, rotation: 0, focalX: 0.4, focalY: 0.6, width: 800, height: 600 },
+      rights: {
+        creator: 'A. Photographer', license: 'CC BY 4.0', licenseUrl: 'https://example.com/license',
+        sourceUrl: 'https://example.com/photo', note: 'Permission recorded'
+      }
+    });
+    const semanticPatch = { pageId: page.id, blocks: [{ id: block.id, props: updated.props }] };
+    const patch = buildChapterPagePatch(chapter, 0, {
+      structuredData: { captions: updated.props.value }, semanticPatch
+    });
+    const payload = buildCanonicalChapterSavePayload(chapter, patch, { categoryId: 'photobook' });
+    const saved = await request(app).put(`/api/projects/${projectId}/chapters/${chapterId}`).set(auth)
+      .send({ ...payload, expectedVersion: chapter.version });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.chapter.structuredData.captions[0]).toMatchObject({
+      assetId: renditionAsset.id, sourceAssetId: originalAsset.id,
+      title: 'Accessible caption', altText: 'Accessible alternative',
+      crop: expect.objectContaining({ zoom: 1.25, focalX: 0.4 }),
+      rights: expect.objectContaining({ creator: 'A. Photographer', licenseUrl: 'https://example.com/license' })
+    });
+
+    const reopened = await request(app).get(`/api/projects/${projectId}`).set(auth);
+    const reopenedChapter = reopened.body.chapters.find((item) => item.id === chapterId);
+    const reopenedBlock = reopenedChapter.canonicalData.pages[0].blocks.find((item) => item.props.field === 'captions');
+    expect(reopenedBlock.props.value[0]).toMatchObject({
+      assetId: renditionAsset.id, sourceAssetId: originalAsset.id,
+      caption: 'Accessible caption', alt: 'Accessible alternative',
+      crop: expect.objectContaining({ zoom: 1.25, focalY: 0.6 }),
+      rights: expect.objectContaining({ license: 'CC BY 4.0', sourceUrl: 'https://example.com/photo' })
+    });
+    expect(reopenedBlock.assetRefs).toEqual([originalAsset.id, renditionAsset.id].sort());
+
+    const epub = await request(app).get(`/api/publishing/${projectId}/export/epub`).set(auth).buffer(true).parse((response, callback) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => callback(null, Buffer.concat(chunks)));
+    });
+    expect(epub.status, epub.body?.toString?.()).toBe(200);
+    const zip = await JSZip.loadAsync(epub.body);
+    const xhtml = await zip.file('OEBPS/chapter-1.xhtml').async('string');
+    expect(xhtml).toContain('alt="Accessible alternative"');
+    expect(xhtml).toContain('Accessible caption');
+    expect(xhtml).toContain('A. Photographer');
+    expect(xhtml).toContain('https://example.com/license');
+    expect(xhtml).toContain(`data-asset-id="${renditionAsset.id}"`);
   }, 30000);
 });
 

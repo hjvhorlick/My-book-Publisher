@@ -227,6 +227,14 @@ export default function CoverEditor({
 
   return (
     <div className="space-y-4">
+      <section aria-label="Cover export compatibility" className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-950 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">
+        <h2 className="font-extrabold">Review before saving or exporting</h2>
+        <p className="mt-1">
+          The screen preview shows the background, dimming, author photo, and advanced word art. EPUB keeps real selectable text and attempts the CSS styling, but reader support varies. DOCX uses a text-only cover fallback; PDF keeps real text with template colors and borders.
+          Background and author photos, outline/stroke effects, automatic uppercase transformation, and exact word-art positioning are not preserved in DOCX/PDF. No screenshot is substituted. Inspect the final DOCX, PDF, and EPUB manually before publishing.
+        </p>
+      </section>
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm font-bold uppercase tracking-widest text-amber-700 dark:text-amber-300">
           <ImageIcon className="mr-2 inline h-4 w-4" aria-hidden="true" />

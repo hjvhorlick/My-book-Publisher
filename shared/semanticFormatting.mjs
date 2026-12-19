@@ -1,5 +1,6 @@
 import { getBlockDefinition } from './blockRegistry.mjs';
 import { normalizeRichHtml, richHtmlToPlainText } from './richText.mjs';
+import { htmlToInlineNodes, textValueForInline } from './inlineModel.mjs';
 import {
   BLOCK_STYLE_FIELDS,
   SEMANTIC_FORMAT_VERSION,
@@ -10,6 +11,7 @@ import {
   normalizeFigure,
   normalizeTable,
   validateBlockStyle,
+  validateFigure,
   validateTable
 } from './semanticSchema.mjs';
 
@@ -32,7 +34,7 @@ function collectAssetRefs(value, refs = new Set()) {
   if (Array.isArray(value)) value.forEach((item) => collectAssetRefs(item, refs));
   else if (isObject(value)) {
     for (const [key, child] of Object.entries(value)) {
-      if (['assetId', 'asset_id', 'dataAssetId'].includes(key) && typeof child === 'string') refs.add(child);
+      if (['assetId', 'asset_id', 'sourceAssetId', 'dataAssetId'].includes(key) && typeof child === 'string') refs.add(child);
       else collectAssetRefs(child, refs);
     }
   }
@@ -77,49 +79,78 @@ export function updateTableBlock(block, value) {
   return markSemantic(next);
 }
 
+function canonicalFigureItemShape(item) {
+  if (!isObject(item)) return undefined;
+  return hasOwn(item, 'sourceAssetId') && hasOwn(item, 'src') && hasOwn(item, 'rights');
+}
+
+function neutralCollectionFigureProps(props) {
+  // Registry defaults remain present for schema stability, but collection
+  // metadata lives on each item and must never leak into its siblings.
+  return {
+    ...(props || {}),
+    assetId: '', sourceAssetId: '', sourceSrc: '', src: '', alt: '', caption: '',
+    location: '', crop: null,
+    rights: { creator: '', license: '', licenseUrl: '', sourceUrl: '', note: '' }
+  };
+}
+
 export function getFiguresFromBlock(block) {
   const props = block?.props || {};
   const value = props.value;
   if (Array.isArray(value)) {
-    return value.map((item) => normalizeFigure({ ...props, ...(isObject(item) ? item : { src: item }) }));
+    return value.map((item) => normalizeFigure(
+      { ...props, ...(isObject(item) ? item : { src: item }) },
+      { canonicalShape: canonicalFigureItemShape(item) }
+    ));
   }
-  if (isObject(value)) return [normalizeFigure({ ...props, ...value })];
+  if (isObject(value)) {
+    return [normalizeFigure({ ...props, ...value }, { canonicalShape: canonicalFigureItemShape(value) })];
+  }
   return [normalizeFigure({ ...props, src: typeof value === 'string' ? value : props.src || '' })];
 }
 
 export function updateFigureBlock(block, figureIndex, value) {
   const next = cloneJson(block);
   const figure = normalizeFigure(value);
+  const captionWasEdited = isObject(value) && hasOwn(value, 'caption');
   const currentValue = next.props?.value;
   if (Array.isArray(currentValue)) {
+    // Collection metadata belongs to each item. Copying one figure's alt,
+    // caption, or rights onto block.props would leak them into every sibling.
     next.props.value = currentValue.map((item, index) => {
       if (index !== figureIndex) return item;
       const original = isObject(item) ? item : { imageUrl: String(item || '') };
       return {
         ...original,
         assetId: figure.assetId,
+        sourceAssetId: figure.sourceAssetId,
+        sourceSrc: figure.sourceSrc,
+        src: figure.src,
         alt: figure.alt,
         altText: figure.alt,
         caption: figure.caption,
-        title: original.title || figure.caption,
+        title: captionWasEdited ? figure.caption : (original.title || figure.caption),
         imageUrl: figure.src,
         location: figure.location,
         crop: figure.crop,
         rights: figure.rights
       };
     });
+    next.props = neutralCollectionFigureProps(next.props);
   } else if (isObject(currentValue)) {
     next.props.value = {
       ...currentValue,
       ...figure,
       imageUrl: hasOwn(currentValue, 'imageUrl') ? figure.src : currentValue.imageUrl,
       altText: figure.alt,
-      title: currentValue.title || figure.caption
+      title: captionWasEdited ? figure.caption : (currentValue.title || figure.caption)
     };
+    next.props = { ...next.props, ...figure };
   } else {
     next.props.value = figure.src;
+    next.props = { ...next.props, ...figure };
   }
-  next.props = { ...next.props, ...figure };
   return markSemantic(next);
 }
 
@@ -141,15 +172,43 @@ export function applyCanonicalSemanticPatch(canonical, patch) {
     }
     if (hasOwn(operation, 'props')) {
       block.props = mergeProps(block.props || {}, operation.props || {});
+      const changesInlineContent = ['value', 'text', 'items'].some((key) => hasOwn(operation.props || {}, key));
+      if (changesInlineContent) {
+        // Match legacyChapterToCanonical/makeBlock for every value type. Even
+        // structured table/figure values have canonical children, so leaving
+        // them stale would change the semantic fingerprint again on reopen.
+        const inlineValue = block.props.value ?? block.props.text ?? block.props.items ?? '';
+        block.children = htmlToInlineNodes(textValueForInline(inlineValue), block.id);
+        if (typeof inlineValue === 'string' && hasOwn(block.props, 'sourceHtml')) block.props.sourceHtml = inlineValue;
+      }
+    }
+    if (block.type === 'figure' && Array.isArray(block.props?.value)) {
+      block.props = neutralCollectionFigureProps(block.props);
     }
     markSemantic(block);
     if (block.type === 'table') {
       const validation = validateTable(getTableFromBlock(block), `$.blocks.${block.id}.props`);
       if (!validation.valid) throw semanticError(validation.errors.join(' '));
     }
-    const refs = new Set(block.assetRefs || []);
+    if (block.type === 'figure') {
+      const value = block.props?.value;
+      const rawFigures = Array.isArray(value) ? value : [value];
+      rawFigures.forEach((item, index) => {
+        // Validate before normalizeFigure/normalizeCrop can clamp or discard a
+        // bad value. Otherwise invalid client input would be silently stripped.
+        const raw = isObject(item)
+          ? { ...block.props, ...item }
+          : { ...block.props, src: typeof item === 'string' ? item : (block.props?.src || '') };
+        const validation = validateFigure(raw, `$.blocks.${block.id}.props.value[${index}]`, {
+          canonicalShape: canonicalFigureItemShape(item)
+        });
+        if (!validation.valid) throw semanticError(validation.errors.join(' '));
+      });
+    }
+    const refs = new Set(block.type === 'figure' ? [] : (block.assetRefs || []));
     collectAssetRefs(block.props?.value, refs);
     if (block.props?.assetId) refs.add(block.props.assetId);
+    if (block.props?.sourceAssetId) refs.add(block.props.sourceAssetId);
     block.assetRefs = [...refs].sort();
     page.compatibility = { ...(page.compatibility || {}), dirty: true, dataHash: null };
   }
@@ -294,6 +353,10 @@ export function getBlockFormatCapabilities(block, inlineHtml = '') {
     }
     if (block?.type === 'table' && format === 'pdf') notes.push('PDF uses readable visual rows and text; tagged-table semantics are not verified.');
     if (block?.type === 'table' && format === 'docx') notes.push('DOCX emits a real table with a repeating header row; the summary is printed as readable text.');
+    if (block?.type === 'figure' && format !== 'json' && getFiguresFromBlock(block).some((figure) => figure.src && !richHtmlToPlainText(figure.alt).trim())) {
+      supported = false;
+      notes.push('This figure needs alternative text before saving for accessible export.');
+    }
     if (block?.type === 'figure' && format === 'pdf') notes.push('PDF does not tag image alt text; alt/caption and rights are printed as adjacent readable text.');
     if (block?.type === 'figure' && format === 'docx') notes.push('DOCX embeds image alt text and prints caption/rights attribution.');
     if (block?.type === 'figure' && format === 'epub') notes.push('EPUB emits figure, img alt, figcaption, and visible rights attribution.');

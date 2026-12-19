@@ -6,6 +6,7 @@ data/*.db-shm
 data/*.db-wal
 data/backups/
 data/phase-1-artifacts/
+data/phase-3-artifacts/
 uploads/*
 !uploads/.gitkeep
 .env

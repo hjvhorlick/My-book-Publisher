@@ -1,12 +1,13 @@
 import { normalizeRichHtml, richHtmlToPlainText } from './richText.mjs';
 import { deriveLegacyContentHtml } from './legacyContent.mjs';
+import { fingerprint, stableId, stableStringify } from './modelIdentity.mjs';
+import { htmlToInlineNodes, inlineNodesToHtml, textValueForInline } from './inlineModel.mjs';
 import {
   canonicalPageHasSemanticBlocks,
   canonicalPageToSemanticHtml
 } from './semanticFormatting.mjs';
 import {
   BLOCK_SCHEMA_VERSION,
-  INLINE_SCHEMA_VERSION,
   categoryForSection,
   getCategoryBlockDescriptors,
   validateBlock
@@ -15,6 +16,8 @@ import {
 export const CANONICAL_SCHEMA_VERSION = 2;
 export const CANONICAL_CHAPTER_KIND = 'folio-quill.canonical-chapter';
 export const CANONICAL_COLUMN = 'canonical_data_json';
+
+export { fingerprint, stableId, stableStringify, htmlToInlineNodes, inlineNodesToHtml };
 
 const BLOCKED_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value || {}, key);
@@ -35,37 +38,8 @@ export function cloneJson(value) {
   return value;
 }
 
-export function stableStringify(value) {
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
-  if (isObject(value)) {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`;
-  }
-  return JSON.stringify(value === undefined ? null : value);
-}
-
 export function deepEqual(left, right) {
   return stableStringify(left) === stableStringify(right);
-}
-
-function hash32(value, seed = 0x811c9dc5) {
-  let hash = seed >>> 0;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash >>> 0;
-}
-
-/** Deterministic, browser-safe IDs; no random or time-based migration IDs. */
-export function stableId(prefix, ...parts) {
-  const source = stableStringify(parts);
-  const first = hash32(source).toString(36);
-  const second = hash32(source, 0x9e3779b9).toString(36);
-  return `${prefix}-${first}${second}`;
-}
-
-export function fingerprint(value) {
-  return stableId('fp', value).slice(3);
 }
 
 function legacyFingerprint(value) {
@@ -89,9 +63,27 @@ function canonicalLegacyContentFingerprint(value, { includeStyle = false } = {})
   const semantic = cloneJson(value || {});
   delete semantic.compatibility;
   for (const page of semantic.pages || []) {
+    const hasBlockPayload = (page.blocks || []).some((block) => (
+      block.compatibility?.present !== false
+      || block.props?.value !== undefined
+      || block.props?.text !== undefined
+      || block.props?.items !== undefined
+      || (block.children || []).some((node) => String(node?.text || '').trim())
+    ));
+    if (hasBlockPayload) {
+      // Block values are authoritative. Derived HTML contains block styles and
+      // semantic attributes, so hashing it as content would report a style-only
+      // edit as a wording change. HTML-only pages retain their raw fallback.
+      delete page.contentHtml;
+      delete page.compatibility?.contentHtml;
+      if (page.compatibility?.legacyPage) delete page.compatibility.legacyPage.contentHtml;
+    }
+    delete page.compatibility?.dataHash;
+    delete page.compatibility?.dirty;
     for (const block of page.blocks || []) {
       if (!includeStyle) delete block.style;
       for (const key of FORMAT_ONLY_PROPS) delete block.props?.[key];
+      delete block.compatibility?.appliedValue;
     }
   }
   return fingerprint(semantic);
@@ -205,17 +197,6 @@ export function legacyPageForEditor(chapter, pageIndex = 0) {
   };
 }
 
-function decodeEntities(value) {
-  return String(value || '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/&#x27;/gi, "'");
-}
-
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -223,124 +204,6 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
-}
-
-function marksFromTag(tag, attributes, current) {
-  const marks = current.filter((mark) => typeof mark === 'object' || !['bold', 'italic', 'underline', 'strike', 'superscript', 'subscript'].includes(mark));
-  const add = (mark) => { if (!marks.includes(mark)) marks.push(mark); };
-  if (['strong', 'b'].includes(tag)) add('bold');
-  if (['em', 'i'].includes(tag)) add('italic');
-  if (tag === 'u') add('underline');
-  if (['s', 'strike', 'del'].includes(tag)) add('strike');
-  if (tag === 'sup') add('superscript');
-  if (tag === 'sub') add('subscript');
-  if (tag === 'a') {
-    const href = decodeEntities(String(attributes || '').match(/\bhref\s*=\s*["']([^"']+)["']/i)?.[1] || '');
-    if (href) marks.push({ type: 'link', href });
-  }
-  if (tag === 'mark') marks.push({ type: 'highlight', value: '#FFF3B0' });
-  const style = String(attributes || '').match(/\bstyle\s*=\s*["']([^"']*)["']/i)?.[1] || '';
-  const color = style.match(/(?:^|;)\s*color\s*:\s*([^;]+)/i)?.[1]?.trim();
-  const highlight = style.match(/(?:^|;)\s*background-color\s*:\s*([^;]+)/i)?.[1]?.trim();
-  if (color) marks.push({ type: 'color', value: color });
-  if (highlight) marks.push({ type: 'highlight', value: highlight });
-  return marks;
-}
-
-function marksForClosingTag(tag, stack) {
-  const matching = ['strong', 'b', 'em', 'i', 'u', 's', 'strike', 'del', 'sup', 'sub', 'a', 'span', 'mark'];
-  if (!matching.includes(tag)) return stack;
-  // Recompute from the remaining open tags. This intentionally favors safe,
-  // readable fallback over trying to reproduce arbitrary nested HTML.
-  return stack.slice(0, -1);
-}
-
-/** Parse the supported inline formatting into stable, ordered inline nodes. */
-export function htmlToInlineNodes(html, blockId = 'block') {
-  const source = String(html ?? '');
-  if (!source) return [];
-  const tokens = source.split(/(<[^>]+>)/g).filter((token) => token !== '');
-  const stack = [{ tag: '', marks: [] }];
-  const nodes = [];
-  let textIndex = 0;
-  const pushText = (text) => {
-    const decoded = decodeEntities(text);
-    if (!decoded) return;
-    const marks = cloneJson(stack[stack.length - 1].marks);
-    nodes.push({
-      id: stableId('inline', blockId, textIndex, decoded, marks),
-      type: 'text',
-      text: decoded,
-      marks,
-      schemaVersion: INLINE_SCHEMA_VERSION
-    });
-    textIndex += 1;
-  };
-  for (const token of tokens) {
-    if (!token.startsWith('<')) {
-      pushText(token);
-      continue;
-    }
-    const closing = token.match(/^<\/\s*([a-z0-9]+)/i);
-    if (closing) {
-      const tag = closing[1].toLowerCase();
-      if (stack.length > 1 && stack[stack.length - 1].tag === tag) stack.pop();
-      else if (stack.length > 1) stack.splice(stack.length - 1, 1);
-      continue;
-    }
-    const opening = token.match(/^<\s*([a-z0-9]+)\b([^>]*)>/i);
-    if (!opening) continue;
-    const tag = opening[1].toLowerCase();
-    if (tag === 'br') {
-      nodes.push({ id: stableId('inline', blockId, textIndex, 'break'), type: 'break', schemaVersion: INLINE_SCHEMA_VERSION });
-      textIndex += 1;
-      continue;
-    }
-    if (['p', 'div', 'h1', 'h2', 'h3', 'h4', 'blockquote', 'ul', 'ol', 'li'].includes(tag)) {
-      // Block boundaries are represented by the parent block; retain a readable
-      // separation in the inline stream without inventing layout semantics.
-      if (tag === 'li' && nodes.length > 0) pushText('\n');
-      continue;
-    }
-    const parentMarks = stack[stack.length - 1].marks;
-    stack.push({ tag, marks: marksFromTag(tag, opening[2], parentMarks) });
-    if (token.trim().endsWith('/>')) stack.pop();
-  }
-  return nodes;
-}
-
-function inlineMarkHtml(text, mark) {
-  if (typeof mark === 'string') {
-    if (mark === 'bold') return `<strong>${text}</strong>`;
-    if (mark === 'italic') return `<em>${text}</em>`;
-    if (mark === 'underline') return `<u>${text}</u>`;
-    if (mark === 'strike') return `<s>${text}</s>`;
-    if (mark === 'superscript') return `<sup>${text}</sup>`;
-    if (mark === 'subscript') return `<sub>${text}</sub>`;
-    return text;
-  }
-  if (mark?.type === 'link') return `<a href="${escapeHtml(mark.href || '')}">${text}</a>`;
-  if (mark?.type === 'color') return `<span style="color:${escapeHtml(mark.value || '')}">${text}</span>`;
-  if (mark?.type === 'highlight') return `<span style="background-color:${escapeHtml(mark.value || '')}">${text}</span>`;
-  return text;
-}
-
-export function inlineNodesToHtml(nodes = []) {
-  return nodes.map((node) => {
-    if (node.type === 'break') return '<br />';
-    let html = escapeHtml(node.text ?? '');
-    for (const mark of node.marks || []) html = inlineMarkHtml(html, mark);
-    return html;
-  }).join('');
-}
-
-function textValueForInline(value) {
-  if (typeof value === 'string') return value;
-  if (Array.isArray(value)) return value.map(textValueForInline).filter(Boolean).join('\n');
-  if (isObject(value)) {
-    return Object.values(value).map(textValueForInline).filter(Boolean).join(' ');
-  }
-  return value === null || value === undefined ? '' : String(value);
 }
 
 export function collectAssetRefs(value, refs = new Set()) {
@@ -354,7 +217,7 @@ export function collectAssetRefs(value, refs = new Set()) {
   }
   if (isObject(value)) {
     for (const [key, child] of Object.entries(value)) {
-      if (['assetId', 'asset_id', 'dataAssetId'].includes(key) && typeof child === 'string') refs.add(child);
+      if (['assetId', 'asset_id', 'sourceAssetId', 'dataAssetId'].includes(key) && typeof child === 'string') refs.add(child);
       else collectAssetRefs(child, refs);
     }
   }
@@ -517,6 +380,21 @@ export function synchronizeCanonicalCompatibility(canonical, legacyChapter) {
     return {
       ...page,
       contentHtml: legacyPage.contentHtml || (index === 0 ? legacyChapter.contentHtml || legacyChapter.content_html || '' : ''),
+      blocks: (page.blocks || []).map((block) => {
+        const field = block.props?.field || block.compatibility?.field;
+        if (!field) return block;
+        const present = hasOwn(pageData, field);
+        return {
+          ...block,
+          compatibility: {
+            ...(block.compatibility || {}),
+            present,
+            // Reopen projects this snapshot from the same derived page data.
+            // Refresh it here so semantic edits do not change hash on reopen.
+            appliedValue: cloneJson(pageData[field])
+          }
+        };
+      }),
       compatibility: {
         ...(page.compatibility || {}),
         contentHtml: legacyPage.contentHtml || (index === 0 ? legacyChapter.contentHtml || legacyChapter.content_html || '' : ''),
