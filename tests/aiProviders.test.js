@@ -91,7 +91,7 @@ describe('AI provider adapters and token/word limits', () => {
     const result = await generateWithProvider({
       providerId: 'openai',
       apiKey: 'sk-server-side-test-key',
-      model: 'gpt-5-mini',
+      model: 'gpt-6.1-terra',
       prompt: 'Write a short story sentence.',
       maxWords: 10
     });
@@ -100,7 +100,8 @@ describe('AI provider adapters and token/word limits', () => {
     const body = JSON.parse(request.body);
     expect(url).toBe('https://api.openai.com/v1/responses');
     expect(request.headers.Authorization).toBe('Bearer sk-server-side-test-key');
-    expect(body.model).toBe('gpt-5-mini');
+    expect(body.model).toBe('gpt-6.1-terra');
+    expect(body.reasoning).toEqual({ effort: 'low' });
     expect(body.max_output_tokens).toBeGreaterThanOrEqual(256);
     expect(body.instructions).toContain('expert, careful book editor');
     expect(result.text).toBe('The tide carried the letter home.');

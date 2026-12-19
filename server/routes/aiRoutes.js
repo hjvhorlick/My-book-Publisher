@@ -164,19 +164,13 @@ router.post('/providers/:providerId/models', requireAuth, async (req, res) => {
     SELECT * FROM ai_provider_settings WHERE user_id = ? AND provider = ?
   `).get(req.user.id, provider.id);
   const suppliedKey = String(req.body?.apiKey || '').trim();
-  const envGeminiKey = process.env.GEMINI_API_KEY || '';
-  let effectiveKey = suppliedKey;
-  if (!effectiveKey && row?.encrypted_api_key) {
-    try {
-      effectiveKey = decryptCredential(row.encrypted_api_key);
-    } catch {
-      effectiveKey = '';
-    }
+  let effectiveKey;
+  try {
+    effectiveKey = resolveProviderKey(row, provider.id, suppliedKey);
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
   }
-  if (provider.id === 'gemini' && isPlaceholderKey(effectiveKey)) {
-    effectiveKey = envGeminiKey || effectiveKey;
-  }
-  if (!effectiveKey) {
+  if (isPlaceholderKey(effectiveKey)) {
     return res.status(400).json({ error: `Paste or save a ${provider.name} API key first.` });
   }
 
@@ -203,14 +197,9 @@ router.post('/providers/:providerId/test', requireAuth, async (req, res) => {
   }
 
   try {
-    let key = '';
-    try {
-      key = row ? decryptCredential(row.encrypted_api_key) : '';
-    } catch {
-      key = '';
-    }
-    if (provider.id === 'gemini' && isPlaceholderKey(key)) {
-      key = envGeminiKey || key;
+    const key = resolveProviderKey(row, provider.id);
+    if (isPlaceholderKey(key)) {
+      throw new Error(`${provider.name} API key is missing or still a placeholder. Save the key again in AI settings.`);
     }
     const result = await generateWithProvider({
       providerId: provider.id,
@@ -244,10 +233,8 @@ function buildCandidateProviderRows(userId, { preferredProvider = 'auto', vision
   }
 
   if (preferredProvider && preferredProvider !== 'auto' && PROVIDERS[preferredProvider]) {
-    rows = [
-      ...rows.filter((row) => row.provider === preferredProvider),
-      ...rows.filter((row) => row.provider !== preferredProvider)
-    ];
+    // An explicit choice is authoritative; never send the request to another AI.
+    rows = rows.filter((row) => row.provider === preferredProvider);
   } else if (visionOnly) {
     rows = [
       ...rows.filter((row) => row.provider === 'openai'),
@@ -257,17 +244,22 @@ function buildCandidateProviderRows(userId, { preferredProvider = 'auto', vision
   return rows;
 }
 
-function resolveProviderKey(row, providerId) {
-  let key = '';
-  try {
-    key = decryptCredential(row.encrypted_api_key);
-  } catch {
-    key = '';
+function resolveProviderKey(row, providerId, suppliedKey = '') {
+  const supplied = String(suppliedKey || '').trim();
+  if (supplied) return supplied;
+
+  if (row?.encrypted_api_key) {
+    try {
+      // A saved account key is authoritative. Never silently substitute a
+      // different environment key when decryption fails or the key is rejected.
+      return decryptCredential(row.encrypted_api_key);
+    } catch {
+      throw new Error(`${PROVIDERS[providerId].name} saved API key could not be read. Save the key again in AI settings.`);
+    }
   }
-  if (providerId === 'gemini' && isPlaceholderKey(key)) {
-    key = process.env.GEMINI_API_KEY || key;
-  }
-  return key;
+
+  // Environment credentials are used only when no account row exists.
+  return providerId === 'gemini' ? (process.env.GEMINI_API_KEY || '') : '';
 }
 
 router.post('/generate', requireAuth, async (req, res) => {
@@ -281,7 +273,12 @@ router.post('/generate', requireAuth, async (req, res) => {
 
   const configuredRows = buildCandidateProviderRows(req.user.id, { preferredProvider });
   if (configuredRows.length === 0) {
-    return res.status(409).json({ error: 'Set up an AI provider in the header before generating text.' });
+    const selected = PROVIDERS[preferredProvider];
+    return res.status(409).json({
+      error: selected && preferredProvider !== 'auto'
+        ? `${selected.name} is not connected. Save its API key in AI settings or choose Auto.`
+        : 'Set up an AI provider in the header before generating text.'
+    });
   }
 
   const fallbackProviders = [];
@@ -339,22 +336,27 @@ router.post('/generate', requireAuth, async (req, res) => {
       });
     } catch (error) {
       recordProviderError(req.user.id, provider.id, error);
-      providerErrors.push({ provider: provider.name, message: error.message });
+      providerErrors.push({ provider: provider.name, model: row.model, message: error.message });
       fallbackProviders.push(provider.name);
       // A configured fallback is tried after quota/rate exhaustion and transient/provider failures.
       // Invalid user keys and model IDs are also non-fatal to the remaining provider chain.
     }
   }
 
-  const finalError = providerErrors[providerErrors.length - 1];
   const allQuotaLimited = providerErrors.length > 0 && providerErrors.every(({ message }) =>
     /quota|resource_exhausted|rate.?limit|insufficient.?quota|billing|budget.?exceed|429|402/i.test(message)
   );
+  const errorDetails = providerErrors
+    .map(({ provider, model, message }) => `${provider}${model ? ` (${model})` : ''}: ${message}`)
+    .join(' | ');
   return res.status(allQuotaLimited ? 429 : 502).json({
     error: allQuotaLimited
       ? 'All configured AI providers are out of quota or rate-limited. Add a fallback provider or try again later.'
-      : `AI generation failed${finalError ? ` with ${finalError.provider}: ${finalError.message}` : '.'}`,
-    triedProviders: providerErrors.map(({ provider }) => provider)
+      : providerErrors.length > 1
+        ? `AI generation failed with all tried providers. ${errorDetails}`
+        : `AI generation failed${errorDetails ? ` with ${errorDetails}` : '.'}`,
+    triedProviders: providerErrors.map(({ provider }) => provider),
+    providerErrors
   });
 });
 

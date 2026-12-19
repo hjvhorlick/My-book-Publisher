@@ -379,37 +379,32 @@ function initDatabase() {
       AND (model LIKE 'gemini-2.5-%' OR model = 'gemini-3.7-flash')
   `).run(new Date().toISOString());
 
-  if (isDemoModeEnabled() && process.env.GEMINI_API_KEY) {
-    try {
-      const { encryptCredential, decryptCredential } = require('./aiCredentialCrypto');
-      const { isPlaceholderKey } = require('./aiProviders');
-      const claraRow = db.prepare('SELECT encrypted_api_key FROM ai_provider_settings WHERE user_id = ? AND provider = ?').get('user-demo-clara', 'gemini');
-      let shouldSeedKey = false;
-      if (!claraRow) {
-        shouldSeedKey = true;
-      } else {
-        try {
-          const dec = decryptCredential(claraRow.encrypted_api_key);
-          if (isPlaceholderKey(dec)) {
-            shouldSeedKey = true;
-          }
-        } catch {
-          shouldSeedKey = true;
-        }
-      }
-      if (shouldSeedKey) {
-        const encKey = encryptCredential(process.env.GEMINI_API_KEY);
-        db.prepare(`
-          INSERT INTO ai_provider_settings (user_id, provider, encrypted_api_key, model, priority, created_at, updated_at)
-          VALUES ('user-demo-clara', 'gemini', ?, 'gemini-3.5-flash-lite', 1, ?, ?)
-          ON CONFLICT(user_id, provider) DO UPDATE SET encrypted_api_key = excluded.encrypted_api_key, model = excluded.model, last_error = '', updated_at = excluded.updated_at
-        `).run(encKey, new Date().toISOString(), new Date().toISOString());
-      }
-    } catch {}
-  }
+  // GPT-5 mini and its snapshot are shut down. Move saved OpenAI settings to
+  // the replacement recommended by OpenAI without changing the saved key.
+  db.prepare(`
+    UPDATE ai_provider_settings
+    SET model = 'gpt-6.1-terra', updated_at = ?
+    WHERE provider = 'openai'
+      AND model IN ('gpt-5-mini', 'gpt-5-mini-2025-08-07')
+  `).run(new Date().toISOString());
 
   if (isDemoModeEnabled()) {
     seedDemoAccountIfNeeded();
+  }
+
+  // Seed an environment key only when the demo account has no Gemini row.
+  // Restarting must never replace an author's saved key, model, or priority.
+  if (isDemoModeEnabled() && process.env.GEMINI_API_KEY) {
+    try {
+      const { encryptCredential } = require('./aiCredentialCrypto');
+      const { PROVIDERS } = require('./aiProviders');
+      const now = new Date().toISOString();
+      db.prepare(`
+        INSERT INTO ai_provider_settings (user_id, provider, encrypted_api_key, model, priority, created_at, updated_at)
+        VALUES ('user-demo-clara', 'gemini', ?, ?, 1, ?, ?)
+        ON CONFLICT(user_id, provider) DO NOTHING
+      `).run(encryptCredential(process.env.GEMINI_API_KEY), PROVIDERS.gemini.defaultModel, now, now);
+    } catch {}
   }
 }
 
@@ -626,27 +621,6 @@ function seedDemoAccountIfNeeded() {
       INSERT INTO publishing_metadata (project_id, publisher_name, edition, language, copyright_holder, copyright_year, bisac_categories_json, keywords_json, long_description, short_blurb, contributors_json, front_matter_json, back_matter_json, platform_checklists_json, updated_at)
       VALUES (?, 'Hearthstone Literary Press', 'First Edition', 'en', 'Clara Vance', '2026', '["SELF-HELP / Personal Growth"]', '["forgiveness", "healing"]', ?, 'A compassionate guide to rebuilding peace.', '[{"name":"Clara Vance","role":"Author"}]', '{}', '{}', '{}', ?)
     `).run(p1Id, p1Cover.backBlurb, now);
-  }
-
-  if (process.env.GEMINI_API_KEY) {
-    try {
-      const { encryptCredential } = require('./aiCredentialCrypto');
-      const enc = encryptCredential(process.env.GEMINI_API_KEY);
-      db.prepare(`
-        INSERT INTO ai_provider_settings (
-          user_id, provider, encrypted_api_key, model, priority,
-          request_count, prompt_tokens, completion_tokens, total_tokens,
-          last_used_at, last_error, created_at, updated_at
-        ) VALUES ('user-demo-clara', 'gemini', ?, 'gemini-3.5-flash-lite', 1, 0, 0, 0, 0, NULL, '', ?, ?)
-        ON CONFLICT(user_id, provider) DO UPDATE SET
-          encrypted_api_key = excluded.encrypted_api_key,
-          model = excluded.model,
-          last_error = '',
-          updated_at = excluded.updated_at
-      `).run(enc, now, now);
-    } catch {
-      // ignore
-    }
   }
 }
 

@@ -804,14 +804,14 @@ export default function BlockTextEditor({
                       onChange={(event) => setSelectedProvider(event.target.value)}
                       className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-[10px] font-bold text-stone-700 dark:border-stone-600 dark:bg-stone-800 dark:text-stone-200"
                     >
-                      <option value="auto">Auto (best connected)</option>
+                      <option value="auto">Auto (try saved providers)</option>
                       {[
                         { id: 'openai', label: 'OpenAI (ChatGPT)' },
                         { id: 'gemini', label: 'Google Gemini' },
                         { id: 'groq', label: 'Groq' }
                       ].map((opt) => {
                         const match = providerList.find((p) => p.id === opt.id);
-                        const suffix = match ? (match.configured ? ' · ready' : ' · not connected') : '';
+                        const suffix = match ? (match.configured ? ' · key saved' : ' · not connected') : '';
                         return <option key={opt.id} value={opt.id}>{opt.label}{suffix}</option>;
                       })}
                     </select>
