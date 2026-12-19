@@ -130,8 +130,8 @@ export async function downloadExportFile(projectId, format, fallbackFilename, { 
   }
 
   const contentType = response.headers.get('content-type') || '';
-  if (contentType.includes('application/json')) {
-    // A JSON body on an export response is an error payload, not a book file.
+  if (format !== 'json' && contentType.includes('application/json')) {
+    // Publication formats must return their binary file, not a JSON error payload.
     let errorMessage = 'Export failed. Please try again.';
     try {
       const errData = await response.json();

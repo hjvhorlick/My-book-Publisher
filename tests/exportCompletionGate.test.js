@@ -153,5 +153,33 @@ describe('completion-gated chapter and book exports', () => {
     expect(bookZip.file('OEBPS/index-toc.xhtml')).toBeTruthy();
     expect(bookZip.file('OEBPS/chapter-1.xhtml')).toBeTruthy();
     expect(bookZip.file('OEBPS/chapter-2.xhtml')).toBeTruthy();
+
+    // Skipped chapters are omitted, not resurrected by the legacy empty-state fallback.
+    await setChapterStatus(secondChapterId, 'skipped');
+    for (const format of ['docx', 'pdf', 'epub']) {
+      const withSkippedChapter = await getExport(format);
+      expect(withSkippedChapter.status, withSkippedChapter.body?.toString?.()).toBe(200);
+      if (format === 'docx') {
+        const zip = await JSZip.loadAsync(withSkippedChapter.body);
+        const xml = await zip.file('word/document.xml').async('string');
+        expect(xml).toContain('FIRST-CHAPTER-ONLY-TEXT');
+        expect(xml).not.toContain('SECOND-CHAPTER-ONLY-TEXT');
+      } else if (format === 'pdf') {
+        const text = decodedPdfText(withSkippedChapter.body);
+        expect(text).toContain('FIRST-CHAPTER-ONLY-TEXT');
+        expect(text).not.toContain('SECOND-CHAPTER-ONLY-TEXT');
+      } else {
+        const zip = await JSZip.loadAsync(withSkippedChapter.body);
+        expect(zip.file('OEBPS/chapter-1.xhtml')).toBeTruthy();
+        expect(zip.file('OEBPS/chapter-2.xhtml')).toBeNull();
+        const xhtml = await zip.file('OEBPS/chapter-1.xhtml').async('string');
+        expect(xhtml).not.toContain('SECOND-CHAPTER-ONLY-TEXT');
+      }
+    }
+
+    await setChapterStatus(firstChapterId, 'skipped');
+    const allSkipped = await getExport('epub');
+    expect(allSkipped.status).toBe(409);
+    expect(allSkipped.body.code).toBe('BOOK_NOT_COMPLETED');
   }, 30000);
 });

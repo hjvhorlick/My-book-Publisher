@@ -484,7 +484,7 @@ function collectOrderedSections({ project, chapters = [], metadata = {}, exportS
   if (exportScope === 'chapter') {
     return {
       frontSections: [],
-      bodyChapters: activeChapters.length > 0 ? activeChapters : chapters,
+      bodyChapters: activeChapters,
       backSections: []
     };
   }
@@ -544,7 +544,7 @@ function collectOrderedSections({ project, chapters = [], metadata = {}, exportS
 
   return {
     frontSections,
-    bodyChapters: activeChapters.length > 0 ? activeChapters : chapters,
+    bodyChapters: activeChapters,
     backSections
   };
 }

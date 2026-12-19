@@ -422,7 +422,7 @@ export default function WritingStudioView({
             {aiConfigured ? <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#F5C451]" /> : <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-[#F5C451]" />}
             <p className="text-[11px] leading-relaxed sm:text-xs" style={{ color: '#F3D78B' }}>
               {aiConfigured
-                ? 'AI writing is ready. Open any block with its Edit button — “Write with AI” lives inside the editor, and every draft is written to fit that block’s exact space on the page before you review and place it.'
+                ? 'AI writing is ready. Open any block with its Edit button to draft or add custom refinement instructions. Review each suggestion, then Accept, Append, or Reject it; nothing is placed on the page until you choose Done.'
                 : 'Connect Gemini to enable contextual AI inside each block’s editor. Paste and save your key in the header settings, test the connection, then open any text block with its Edit button.'}
             </p>
           </div>
