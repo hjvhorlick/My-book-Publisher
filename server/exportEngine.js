@@ -14,11 +14,25 @@ const {
   PageNumber,
   ImageRun,
   Bookmark,
-  InternalHyperlink
+  InternalHyperlink,
+  ExternalHyperlink,
+  Table,
+  TableRow,
+  TableCell,
+  WidthType,
+  BorderStyle,
+  ShadingType,
+  DropCapType,
+  FrameWrap,
+  HorizontalPositionAlign,
+  VerticalPositionAlign,
+  FrameAnchorType
 } = require('docx');
 const PDFDocument = require('pdfkit');
 const JSZip = require('jszip');
-const { sanitizeRichHtmlServer } = require('./db');
+const { sanitizeRichHtmlServer, sanitizeSemanticHtml } = require('./db');
+const { blockStyleFromCss, sanitizeLinkHref } = require('../shared/semanticSchema.mjs');
+const { collectCanonicalPageImages } = require('../shared/semanticFormatting.mjs');
 
 const TRIM_DIMENSIONS_INCHES = {
   '5x8': { width: 5, height: 8, label: '5" × 8" (127 × 203 mm)' },
@@ -42,6 +56,18 @@ function decodeHtmlEntities(str = '') {
     .replace(/&#39;/gi, "'")
     .replace(/&mdash;/gi, '—')
     .replace(/&ndash;/gi, '–');
+}
+
+function escapeNamedEntitiesForXhtml(value = '') {
+  const entities = {
+    nbsp: '&#160;', copy: '&#169;', reg: '&#174;', mdash: '&#8212;', ndash: '&#8211;',
+    lsquo: '&#8216;', rsquo: '&#8217;', ldquo: '&#8220;', rdquo: '&#8221;',
+    hellip: '&#8230;', bull: '&#8226;', deg: '&#176;', middot: '&#183;'
+  };
+  return String(value || '').replace(/&([a-zA-Z][a-zA-Z0-9]+);/g, (whole, name) => {
+    if (['amp', 'lt', 'gt', 'quot', 'apos'].includes(name.toLowerCase())) return whole;
+    return entities[name.toLowerCase()] || `&amp;${name};`;
+  });
 }
 
 function enrichSinglePageHtmlForExport(ch) {
@@ -201,9 +227,20 @@ function parseCssColor(value = '') {
   return `#${rgb.slice(1, 4).map((channel) => Math.max(0, Math.min(255, Number(channel))).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
 }
 
+const INLINE_STYLE_KEYS = ['bold', 'italic', 'underline', 'strike', 'superscript', 'subscript', 'color', 'highlight', 'link'];
+const emptyInlineStyle = () => ({
+  bold: false, italic: false, underline: false, strike: false,
+  superscript: false, subscript: false, color: '', highlight: '', link: ''
+});
+const inlineRun = (text, style) => ({
+  text,
+  ...Object.fromEntries(INLINE_STYLE_KEYS.map((key) => [key, style[key]]))
+});
+const sameInlineStyle = (run, style) => INLINE_STYLE_KEYS.every((key) => run[key] === style[key]);
+
 function parseInlineRuns(html = '') {
   const runs = [];
-  const stack = [{ tag: '', bold: false, italic: false, underline: false, color: '' }];
+  const stack = [{ tag: '', ...emptyInlineStyle() }];
   const tokens = /<\/?([a-z0-9]+)\b([^>]*)>|([^<]+)|</gi;
   let match;
 
@@ -213,11 +250,8 @@ function parseInlineRuns(html = '') {
       if (!text) continue;
       const style = stack[stack.length - 1];
       const previous = runs[runs.length - 1];
-      if (previous && previous.bold === style.bold && previous.italic === style.italic && previous.underline === style.underline && previous.color === style.color) {
-        previous.text += text;
-      } else {
-        runs.push({ text, bold: style.bold, italic: style.italic, underline: style.underline, color: style.color });
-      }
+      if (previous && sameInlineStyle(previous, style)) previous.text += text;
+      else runs.push(inlineRun(text, style));
       continue;
     }
 
@@ -225,10 +259,7 @@ function parseInlineRuns(html = '') {
     const tag = match[1].toLowerCase();
     const isClosing = /^<\//.test(match[0]);
     if (tag === 'br') {
-      if (!isClosing) {
-        const style = stack[stack.length - 1];
-        runs.push({ text: '\n', bold: style.bold, italic: style.italic, underline: style.underline, color: style.color });
-      }
+      if (!isClosing) runs.push(inlineRun('\n', stack[stack.length - 1]));
       continue;
     }
     if (isClosing) {
@@ -242,18 +273,25 @@ function parseInlineRuns(html = '') {
     }
 
     const parent = stack[stack.length - 1];
-    const styleMatch = String(match[2] || '').match(/\bstyle\s*=\s*(["'])(.*?)\1/i);
-    const inlineStyle = styleMatch?.[2] || '';
+    const attributes = String(match[2] || '');
+    const inlineStyle = attributes.match(/\bstyle\s*=\s*(["'])(.*?)\1/i)?.[2] || '';
     const fontWeight = inlineStyle.match(/(?:^|;)\s*font-weight\s*:\s*([^;]+)/i)?.[1] || '';
     const fontStyle = inlineStyle.match(/(?:^|;)\s*font-style\s*:\s*([^;]+)/i)?.[1] || '';
     const decoration = inlineStyle.match(/(?:^|;)\s*text-decoration\s*:\s*([^;]+)/i)?.[1] || '';
     const colorValue = inlineStyle.match(/(?:^|;)\s*color\s*:\s*([^;]+)/i)?.[1] || '';
+    const backgroundValue = inlineStyle.match(/(?:^|;)\s*background-color\s*:\s*([^;]+)/i)?.[1] || '';
+    const href = decodeHtmlEntities(attributes.match(/\bhref\s*=\s*(["'])(.*?)\1/i)?.[2] || '');
     stack.push({
       tag,
       bold: parent.bold || ['strong', 'b'].includes(tag) || /^(bold|[6-9]00)$/i.test(fontWeight.trim()),
       italic: parent.italic || ['em', 'i'].includes(tag) || /^italic$/i.test(fontStyle.trim()),
       underline: parent.underline || tag === 'u' || /underline/i.test(decoration),
-      color: parseCssColor(colorValue) || parent.color
+      strike: parent.strike || ['s', 'strike', 'del'].includes(tag) || /line-through/i.test(decoration),
+      superscript: parent.superscript || tag === 'sup',
+      subscript: parent.subscript || tag === 'sub',
+      color: parseCssColor(colorValue) || parent.color,
+      highlight: parent.highlight || (tag === 'mark' ? '#FFF3B0' : parseCssColor(backgroundValue)),
+      link: parent.link || (tag === 'a' ? sanitizeLinkHref(href) : '')
     });
     if (/\/\s*>$/.test(match[0])) stack.pop();
   }
@@ -267,7 +305,19 @@ function parseTextAlignment(attributes = '') {
   return alignment ? alignment.toLowerCase() : '';
 }
 
-function parseHtmlBlocks(html = '') {
+function parseBlockStyle(attributes = '') {
+  const source = String(attributes || '');
+  const css = source.match(/\bstyle\s*=\s*(["'])(.*?)\1/i)?.[2] || '';
+  const style = blockStyleFromCss(css);
+  const alignment = parseTextAlignment(source);
+  if (alignment && !style.alignment) style.alignment = alignment;
+  if (/(?:^|\s)class\s*=\s*(["'])[^"']*\bsemantic-drop-cap\b/i.test(source)) style.dropCap = true;
+  if (/(?:^|\s)class\s*=\s*(["'])[^"']*\bsemantic-text-art\b/i.test(source)) style.textArt = true;
+  if (/\bdata-keep-with-next\s*=\s*(["'])true\1/i.test(source)) style.keepWithNext = true;
+  return style;
+}
+
+function parseLegacyHtmlBlocks(html = '') {
   const blocks = [];
   const cleaned = String(html || '').trim();
   if (!cleaned) return blocks;
@@ -296,8 +346,9 @@ function parseHtmlBlocks(html = '') {
     blocks.push({
       type: tag,
       text: plainText,
-      runs: runs.length > 0 ? runs : [{ text: plainText, bold: false, italic: false, underline: false, color: '' }],
-      align: parseTextAlignment(attributes)
+      runs: runs.length > 0 ? runs : [{ text: plainText, ...emptyInlineStyle() }],
+      align: parseTextAlignment(attributes),
+      style: parseBlockStyle(attributes)
     });
   }
 
@@ -308,12 +359,67 @@ function parseHtmlBlocks(html = '') {
       blocks.push({
         type: 'p',
         text: plainText,
-        runs: runs.length > 0 ? runs : [{ text: plainText, bold: false, italic: false, underline: false, color: '' }],
-        align: ''
+        runs: runs.length > 0 ? runs : [{ text: plainText, ...emptyInlineStyle() }],
+        align: '',
+        style: {}
       });
     }
   }
 
+  return blocks;
+}
+
+function plainHtmlText(value = '') {
+  return decodeHtmlEntities(String(value || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+}
+
+function parseSemanticTable(attributes, inner, summaries) {
+  const caption = plainHtmlText(inner.match(/<caption\b[^>]*>([\s\S]*?)<\/caption>/i)?.[1] || '');
+  const thead = inner.match(/<thead\b[^>]*>([\s\S]*?)<\/thead>/i)?.[1] || '';
+  const headers = [...thead.matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/gi)].map((match) => plainHtmlText(match[1]));
+  const body = inner.replace(/<thead\b[^>]*>[\s\S]*?<\/thead>/gi, '');
+  const rows = [...body.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map((rowMatch) => (
+    [...rowMatch[1].matchAll(/<t([dh])\b[^>]*>([\s\S]*?)<\/t\1>/gi)].map((cellMatch) => ({
+      text: plainHtmlText(cellMatch[2]),
+      header: cellMatch[1].toLowerCase() === 'h'
+    }))
+  ));
+  const describedBy = String(attributes || '').match(/\baria-describedby\s*=\s*(["'])(.*?)\1/i)?.[2] || '';
+  const summary = summaries.get(describedBy.split(/\s+/)[0]) || '';
+  const style = parseBlockStyle(attributes);
+  const text = [
+    caption,
+    headers.join(' | '),
+    ...rows.map((row) => row.map((cell) => cell.text).join(' | ')),
+    summary
+  ].filter(Boolean).join('\n');
+  return {
+    type: 'table', caption, headers, rows, summary, text, style,
+    align: style.alignment || parseTextAlignment(attributes)
+  };
+}
+
+/** Split top-level semantic tables from the legacy block stream without
+ * flattening their captions, header cells, or readable body text. */
+function parseHtmlBlocks(html = '') {
+  const source = String(html || '');
+  const summaries = new Map();
+  const withoutSummaries = source.replace(/<p\b([^>]*)>([\s\S]*?)<\/p>/gi, (whole, attributes, inner) => {
+    if (!/\bclass\s*=\s*(["'])[^"']*\btable-summary\b/i.test(String(attributes))) return whole;
+    const id = String(attributes).match(/\bid\s*=\s*(["'])(.*?)\1/i)?.[2] || '';
+    if (id) summaries.set(id, plainHtmlText(inner));
+    return '';
+  });
+  const blocks = [];
+  const tableRegex = /<table\b([^>]*)>([\s\S]*?)<\/table>/gi;
+  let cursor = 0;
+  let match;
+  while ((match = tableRegex.exec(withoutSummaries)) !== null) {
+    blocks.push(...parseLegacyHtmlBlocks(withoutSummaries.slice(cursor, match.index)));
+    blocks.push(parseSemanticTable(match[1], match[2], summaries));
+    cursor = match.index + match[0].length;
+  }
+  blocks.push(...parseLegacyHtmlBlocks(withoutSummaries.slice(cursor)));
   return blocks;
 }
 
@@ -405,6 +511,18 @@ function stripHtmlToText(value = '') {
   return decodeHtmlEntities(String(value || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
 }
 
+function imageCaptionText(image, { altFallback = false } = {}) {
+  const caption = stripHtmlToText(image?.caption || (altFallback ? image?.alt : '') || '');
+  const location = stripHtmlToText(image?.location || '');
+  const base = [caption, location].filter(Boolean).join(' — ');
+  const rights = image?.rights || {};
+  const attribution = [rights.creator, rights.license, rights.sourceUrl, rights.note]
+    .map((value) => stripHtmlToText(value || ''))
+    .filter(Boolean)
+    .join(' · ');
+  return [base, attribution ? `Rights: ${attribution}` : ''].filter(Boolean).join(' — ');
+}
+
 function parsedStructuredData(ch) {
   if (ch?.structuredData && typeof ch.structuredData === 'object') return ch.structuredData;
   try { return JSON.parse(ch?.structured_data_json || '{}'); } catch { return {}; }
@@ -416,24 +534,35 @@ function collectChapterImages(ch) {
   const pages = Array.isArray(structuredData.pages) && structuredData.pages.length > 0
     ? structuredData.pages.map((page) => page?.structuredData || {})
     : [structuredData];
+  const canonicalPages = ch?.canonicalData?.pages || [];
   const seen = new Set();
   const images = [];
+  const append = (image) => {
+    const src = String(image?.src || '').trim();
+    if (!src || seen.has(src)) return;
+    seen.add(src);
+    images.push({ ...image, src });
+  };
   pages.forEach((pageData, pageIndex) => {
+    const canonicalPage = canonicalPages[pageIndex];
+    const hasSemanticFigures = (canonicalPage?.blocks || []).some((block) => block.type === 'figure' && block.props?.semanticFormatVersion);
+    if (hasSemanticFigures) {
+      collectCanonicalPageImages(canonicalPage, ch.exportAssets || [], pageIndex).forEach(append);
+      return;
+    }
     const slots = [];
     if (pageData.heroImageUrl) slots.push({ imageUrl: pageData.heroImageUrl });
     if (Array.isArray(pageData.captions)) slots.push(...pageData.captions);
-    slots.forEach((slot) => {
-      const src = String(slot?.imageUrl || '').trim();
-      if (!src || seen.has(src)) return;
-      seen.add(src);
-      images.push({
-        src,
-        caption: stripHtmlToText(slot.title || slot.caption || ''),
-        alt: stripHtmlToText(slot.altText || slot.title || slot.description || ''),
-        location: stripHtmlToText(slot.location || ''),
-        pageIndex
-      });
-    });
+    slots.forEach((slot) => append({
+      src: String(slot?.imageUrl || '').trim(),
+      caption: stripHtmlToText(slot.title || slot.caption || ''),
+      alt: stripHtmlToText(slot.altText || slot.title || slot.description || ''),
+      location: stripHtmlToText(slot.location || ''),
+      crop: slot.crop || null,
+      rights: slot.rights || null,
+      assetId: slot.assetId || '',
+      pageIndex
+    }));
   });
   return images;
 }
@@ -571,6 +700,18 @@ function fitImageSize(image, maxWidth, maxHeight) {
 async function generateDocxExport({ project, chapters = [], formatting = {}, metadata = {} }) {
   const trim = TRIM_DIMENSIONS_INCHES[formatting.trimSize || '5.5x8.5'] || TRIM_DIMENSIONS_INCHES['5.5x8.5'];
   const fontSizeHalfPt = Math.round((Number(formatting.fontSizePt) || 11.5) * 2);
+  let coverConfig = {};
+  try {
+    coverConfig = typeof project.coverConfig === 'object' && project.coverConfig
+      ? project.coverConfig
+      : JSON.parse(project.cover_config_json || '{}');
+  } catch { coverConfig = {}; }
+  const coverTitle = String(coverConfig.wordArt?.text || '').trim() || project.title || 'Untitled Publication';
+  const coverSubtitle = String(coverConfig.coverBlurb || '').trim() || project.subtitle || '';
+  const coverAuthor = String(coverConfig.coverAuthorName || '').trim() || project.author_name || 'Author';
+  const coverTitleColor = coverConfig.wordArt?.fillMode === 'solid'
+    ? String(coverConfig.wordArt?.fillColor || '').replace(/^#/, '').slice(0, 6).toUpperCase() || undefined
+    : undefined;
   const { frontSections, bodyChapters, backSections } = collectOrderedSections({ project, chapters, metadata });
   const chapterImageMap = new Map();
   await Promise.all(bodyChapters.map(async (ch) => {
@@ -583,16 +724,16 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
     new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { before: 2400, after: 240 },
-      children: [new TextRun({ text: project.title || 'Untitled Publication', bold: true, size: 48 })]
+      children: [new TextRun({ text: coverTitle, bold: true, size: 48, color: coverTitleColor })]
     })
   );
 
-  if (project.subtitle) {
+  if (coverSubtitle) {
     children.push(
       new Paragraph({
         alignment: AlignmentType.CENTER,
         spacing: { after: 1200 },
-        children: [new TextRun({ text: project.subtitle, italics: true, size: 28 })]
+        children: [new TextRun({ text: coverSubtitle, italics: true, size: 28 })]
       })
     );
   }
@@ -601,7 +742,7 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
     new Paragraph({
       alignment: AlignmentType.CENTER,
       spacing: { before: 1200, after: 400 },
-      children: [new TextRun({ text: `By ${project.author_name || 'Author'}`, size: 26 })]
+      children: [new TextRun({ text: `By ${coverAuthor}`, size: 26 })]
     })
   );
 
@@ -665,14 +806,63 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
     right: AlignmentType.RIGHT,
     justify: AlignmentType.JUSTIFIED
   })[alignment] || undefined;
-  const docxTextRuns = (block, defaults = {}) => (block.runs || [{ text: block.text }]).map((run) => new TextRun({
-    text: run.text,
-    bold: defaults.bold || run.bold,
-    italics: defaults.italic || run.italic,
-    underline: run.underline ? { type: 'single' } : undefined,
-    color: run.color ? run.color.replace(/^#/, '').slice(0, 6) : undefined,
-    size: defaults.size || fontSizeHalfPt
-  }));
+  const docxColor = (value) => {
+    const raw = String(value || '').replace(/^#/, '');
+    if (/^[0-9a-f]{3,4}$/i.test(raw)) return raw.slice(0, 3).split('').map((character) => character + character).join('').toUpperCase();
+    return raw.slice(0, 6).toUpperCase() || undefined;
+  };
+  const docxTextRuns = (block, defaults = {}) => (block.runs || [{ text: block.text, ...emptyInlineStyle() }]).map((run) => {
+    const external = /^(?:https?:\/\/|mailto:)/i.test(run.link || '');
+    const textRun = new TextRun({
+      text: run.text,
+      bold: Boolean(defaults.bold || run.bold),
+      italics: Boolean(defaults.italic || run.italic),
+      underline: run.underline ? { type: 'single' } : undefined,
+      strike: Boolean(run.strike),
+      subScript: Boolean(run.subscript),
+      superScript: Boolean(run.superscript),
+      color: docxColor(run.color),
+      shading: run.highlight ? { type: ShadingType.CLEAR, fill: docxColor(run.highlight) } : undefined,
+      style: external ? 'Hyperlink' : undefined,
+      size: defaults.size || fontSizeHalfPt
+    });
+    // Fragment/internal cross-references are outside this phase. Their original
+    // text remains readable rather than becoming a broken external relationship.
+    return external ? new ExternalHyperlink({ link: run.link, children: [textRun] }) : textRun;
+  });
+  const docxParagraphOptions = (block, defaults = {}) => {
+    const style = block.style || {};
+    const spacing = {
+      before: style.spaceBeforePt !== undefined ? Math.round(style.spaceBeforePt * 20) : defaults.before,
+      after: style.spaceAfterPt !== undefined ? Math.round(style.spaceAfterPt * 20) : defaults.after,
+      line: style.lineSpacing !== undefined ? Math.round(style.lineSpacing * 240) : defaults.line
+    };
+    const firstLineIndent = style.firstLineIndentPt !== undefined ? Math.round(style.firstLineIndentPt * 20) : defaults.firstLine;
+    const indent = {
+      left: style.indentPt !== undefined ? Math.round(style.indentPt * 20) : defaults.left,
+      right: defaults.right,
+      firstLine: firstLineIndent >= 0 ? firstLineIndent : undefined,
+      hanging: firstLineIndent < 0 ? Math.abs(firstLineIndent) : defaults.hanging
+    };
+    return {
+      alignment: docxAlignment(style.alignment || block.align),
+      spacing: Object.fromEntries(Object.entries(spacing).filter(([, value]) => value !== undefined)),
+      indent: Object.fromEntries(Object.entries(indent).filter(([, value]) => value !== undefined)),
+      keepNext: style.keepWithNext === undefined ? undefined : Boolean(style.keepWithNext),
+      ...(style.dropCap === true ? {
+        frame: {
+          type: 'alignment',
+          alignment: { x: HorizontalPositionAlign.LEFT, y: VerticalPositionAlign.TOP },
+          width: 1440,
+          height: 1440,
+          anchor: { horizontal: FrameAnchorType.TEXT, vertical: FrameAnchorType.TEXT },
+          dropCap: DropCapType.DROP,
+          lines: 3,
+          wrap: FrameWrap.AROUND
+        }
+      } : {})
+    };
+  };
 
   const contentWidthPx = Math.max(240, Math.round((trim.width - ((formatting.marginInnerMm || 22) + (formatting.marginOuterMm || 16)) / 25.4) * 96));
   const DOCX_IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/bmp': 'bmp' };
@@ -707,11 +897,12 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
         spacing: { before: 160, after: image.caption ? 60 : 200 },
         children: [new ImageRun({ type: docxType, data: image.buffer, transformation: size, altText: { title: image.caption || title, description: image.alt || image.caption || '', name: image.caption || 'Book photo' } })]
       }));
-      if (image.caption) {
+      const caption = imageCaptionText(image);
+      if (caption) {
         children.push(new Paragraph({
           alignment: AlignmentType.CENTER,
           spacing: { after: 220 },
-          children: [new TextRun({ text: image.location ? `${image.caption} — ${image.location}` : image.caption, italics: true, size: 18 })]
+          children: [new TextRun({ text: caption, italics: true, size: 18 })]
         }));
       }
     });
@@ -723,51 +914,84 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
     }
 
     blocks.forEach(b => {
-      if (b.type === 'h1' || b.type === 'h2') {
-        children.push(
-          new Paragraph({
-            heading: HeadingLevel.HEADING_2,
+      if (b.type === 'table') {
+        if (b.caption) {
+          children.push(new Paragraph({
+            ...docxParagraphOptions(b, { before: 160, after: 80 }),
+            children: [new TextRun({ text: b.caption, bold: true, size: fontSizeHalfPt })]
+          }));
+        }
+        const columnCount = Math.max(b.headers.length, ...b.rows.map((row) => row.length), 0);
+        if (columnCount > 0) {
+          const contentWidthTwips = Math.max(1440, Math.round((trim.width - ((formatting.marginInnerMm || 22) + (formatting.marginOuterMm || 16)) / 25.4) * 1440));
+          const columnWidths = Array.from({ length: columnCount }, () => Math.floor(contentWidthTwips / columnCount));
+          const cell = (text, header = false, columnHeader = false) => new TableCell({
+            width: { size: 100 / columnCount, type: WidthType.PERCENTAGE },
+            shading: header || columnHeader ? { type: ShadingType.CLEAR, fill: 'E7E5E4' } : undefined,
+            children: [new Paragraph({
+              spacing: { after: 60 },
+              children: [new TextRun({ text: String(text || ''), bold: header || columnHeader, size: fontSizeHalfPt })]
+            })]
+          });
+          const tableRows = [];
+          if (b.headers.length) {
+            tableRows.push(new TableRow({
+              tableHeader: true,
+              children: Array.from({ length: columnCount }, (_, index) => cell(b.headers[index] || '', true, true))
+            }));
+          }
+          b.rows.forEach((row) => tableRows.push(new TableRow({
+            children: Array.from({ length: columnCount }, (_, index) => cell(row[index]?.text || '', Boolean(row[index]?.header), false))
+          })));
+          const border = { style: BorderStyle.SINGLE, size: 1, color: 'B7B7B7' };
+          children.push(new Table({
+            rows: tableRows,
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            columnWidths,
             alignment: docxAlignment(b.align),
-            spacing: { before: 280, after: 140 },
-            children: docxTextRuns(b, { bold: true, size: 28 })
-          })
-        );
+            borders: { top: border, bottom: border, left: border, right: border, insideHorizontal: border, insideVertical: border }
+          }));
+        } else if (b.text) {
+          children.push(new Paragraph({ children: [new TextRun({ text: b.text })] }));
+        }
+        if (b.summary) {
+          children.push(new Paragraph({
+            ...docxParagraphOptions(b, { before: 60, after: 160 }),
+            children: [new TextRun({ text: `Summary: ${b.summary}`, italics: true, size: Math.max(18, fontSizeHalfPt - 2) })]
+          }));
+        }
+      } else if (b.type === 'h1' || b.type === 'h2') {
+        children.push(new Paragraph({
+          heading: HeadingLevel.HEADING_2,
+          ...docxParagraphOptions(b, { before: 280, after: 140 }),
+          children: docxTextRuns(b, { bold: true, size: 28 })
+        }));
       } else if (b.type === 'h3' || b.type === 'h4') {
-        children.push(
-          new Paragraph({
-            heading: HeadingLevel.HEADING_3,
-            alignment: docxAlignment(b.align),
-            spacing: { before: 220, after: 100 },
-            children: docxTextRuns(b, { bold: true, size: 24 })
-          })
-        );
+        children.push(new Paragraph({
+          heading: HeadingLevel.HEADING_3,
+          ...docxParagraphOptions(b, { before: 220, after: 100 }),
+          children: docxTextRuns(b, { bold: true, size: 24 })
+        }));
       } else if (b.type === 'blockquote') {
-        children.push(
-          new Paragraph({
-            alignment: docxAlignment(b.align),
-            indent: { left: 720, right: 720 },
-            spacing: { before: 180, after: 180 },
-            children: docxTextRuns(b, { italic: true })
-          })
-        );
+        children.push(new Paragraph({
+          ...docxParagraphOptions(b, { before: 180, after: 180, left: 720, right: 720 }),
+          children: docxTextRuns(b, { italic: true })
+        }));
       } else if (b.type === 'li') {
-        children.push(
-          new Paragraph({
-            alignment: docxAlignment(b.align),
-            bullet: { level: 0 },
-            spacing: { after: 100 },
-            children: docxTextRuns(b)
-          })
-        );
+        children.push(new Paragraph({
+          ...docxParagraphOptions(b, { after: 100 }),
+          bullet: { level: 0 },
+          children: docxTextRuns(b)
+        }));
       } else {
-        children.push(
-          new Paragraph({
-            alignment: docxAlignment(b.align),
-            spacing: { after: 160, line: Math.round((Number(formatting.lineSpacing) || 1.45) * 240) },
-            indent: { firstLine: Math.round((Number(formatting.paragraphIndentEm) || 1.2) * 240) },
-            children: docxTextRuns(b)
-          })
-        );
+        children.push(new Paragraph({
+          ...docxParagraphOptions(b, {
+            after: 160,
+            line: Math.round((Number(formatting.lineSpacing) || 1.45) * 240),
+            firstLine: Math.round((Number(formatting.paragraphIndentEm) || 1.2) * 240)
+          }),
+          children: docxTextRuns(b)
+        }));
       }
     });
   };
@@ -877,26 +1101,47 @@ async function generatePdfExport({ project, chapters = [], formatting = {}, meta
       const tplPageText = coverConfig.pageText || '#1E293B';
       const tplBorderColor = coverConfig.borderColor || '#4F46E5';
       const tplAccent = coverConfig.accentColor || '#4F46E5';
+      const pdfCoverTitle = String(coverConfig.wordArt?.text || '').trim() || project.title || 'Untitled Publication';
+      const pdfCoverSubtitle = String(coverConfig.coverBlurb || '').trim() || project.subtitle || '';
+      const pdfCoverAuthor = String(coverConfig.coverAuthorName || '').trim() || project.author_name || 'Author';
+      const pdfCoverColor = coverConfig.wordArt?.fillMode === 'solid' && /^#[0-9a-f]{6}$/i.test(coverConfig.wordArt?.fillColor || '')
+        ? coverConfig.wordArt.fillColor
+        : tplPageText;
 
       const renderPdfTextBlock = (block, defaults = {}, prefix = '') => {
-        const sourceRuns = block.runs?.length ? block.runs : [{ text: block.text || '' }];
-        const runs = prefix ? [{ text: prefix }, ...sourceRuns] : sourceRuns;
+        const style = block.style || {};
+        const blockFontSize = defaults.fontSize || fontSize;
+        if (style.spaceBeforePt) {
+          if (doc.y + style.spaceBeforePt > pageHeightPt - margins.bottom) doc.addPage();
+          else doc.y += style.spaceBeforePt;
+        }
+        doc.x = margins.left + (Number(style.indentPt) || 0);
+        const sourceRuns = block.runs?.length ? block.runs : [{ text: block.text || '', ...emptyInlineStyle() }];
+        const runs = prefix ? [{ text: prefix, ...emptyInlineStyle() }, ...sourceRuns] : sourceRuns;
         runs.forEach((run, index) => {
           const bold = Boolean(defaults.bold || run.bold);
           const italic = Boolean(defaults.italic || run.italic);
           const fontName = bold && italic ? 'Times-BoldItalic' : bold ? 'Times-Bold' : italic ? 'Times-Italic' : 'Times-Roman';
-          doc.font(fontName).fontSize(defaults.fontSize || fontSize).fillColor(run.color || tplPageText);
+          doc.font(fontName).fontSize(blockFontSize).fillColor(run.color || tplPageText);
+          const external = /^(?:https?:\/\/|mailto:)/i.test(run.link || '');
           const options = {
-            lineGap,
+            lineGap: style.lineSpacing !== undefined ? Math.max(0, (style.lineSpacing - 1) * blockFontSize) : lineGap,
             continued: index < runs.length - 1,
-            underline: Boolean(run.underline)
+            underline: Boolean(run.underline || external),
+            strike: Boolean(run.strike),
+            link: external ? run.link : undefined
           };
           if (index === 0) {
-            options.align = block.align || defaults.align || 'left';
-            if (defaults.indent) options.indent = defaults.indent;
+            options.align = style.alignment || block.align || defaults.align || 'left';
+            const indentation = style.firstLineIndentPt !== undefined ? style.firstLineIndentPt : defaults.indent;
+            if (indentation) options.indent = indentation;
           }
+          // PDFKit has no verified rise/highlight text option in this version.
+          // Script and highlight therefore retain the original readable run.
           doc.text(run.text, options);
         });
+        doc.x = margins.left;
+        if (style.spaceAfterPt) doc.y += style.spaceAfterPt;
         doc.fillColor(tplPageText);
       };
 
@@ -917,13 +1162,14 @@ async function generatePdfExport({ project, chapters = [], formatting = {}, meta
       doc.on('pageAdded', decorateCurrentPdfPage);
 
       doc.moveDown(4);
-      doc.font('Times-Bold').fontSize(24).text(project.title || 'Untitled Publication', { align: 'center' });
-      if (project.subtitle) {
+      doc.font('Times-Bold').fontSize(24).fillColor(pdfCoverColor).text(pdfCoverTitle, { align: 'center' });
+      doc.fillColor(tplPageText);
+      if (pdfCoverSubtitle) {
         doc.moveDown(0.5);
-        doc.font('Times-Italic').fontSize(14).text(project.subtitle, { align: 'center' });
+        doc.font('Times-Italic').fontSize(14).text(pdfCoverSubtitle, { align: 'center' });
       }
       doc.moveDown(4);
-      doc.font('Times-Roman').fontSize(13).text(project.author_name || 'Author', { align: 'center' });
+      doc.font('Times-Roman').fontSize(13).text(pdfCoverAuthor, { align: 'center' });
       if (metadata?.publisherName) {
         doc.moveDown(6);
         doc.font('Times-Roman').fontSize(10).text(metadata.publisherName, { align: 'center' });
@@ -988,11 +1234,9 @@ async function generatePdfExport({ project, chapters = [], formatting = {}, meta
           }
           doc.y += size.height + 4;
           doc.x = margins.left;
-          if (image.caption) {
-            doc.font('Times-Italic').fontSize(9).text(
-              image.location ? `${image.caption} — ${image.location}` : image.caption,
-              { align: 'center' }
-            );
+          const caption = imageCaptionText(image, { altFallback: true });
+          if (caption) {
+            doc.font('Times-Italic').fontSize(9).text(caption, { align: 'center' });
           }
           doc.moveDown(0.6);
         });
@@ -1024,7 +1268,30 @@ async function generatePdfExport({ project, chapters = [], formatting = {}, meta
 
         const blocks = parseHtmlBlocks(htmlContent);
         blocks.forEach((block) => {
-          if (block.type === 'h1' || block.type === 'h2') {
+          if (block.type === 'table') {
+            const tableLineStyle = { ...block.style, spaceBeforePt: 0, spaceAfterPt: 0, dropCap: false, keepWithNext: undefined };
+            if (block.caption) {
+              renderPdfTextBlock({ ...block, text: block.caption, runs: [{ text: block.caption, ...emptyInlineStyle() }], style: tableLineStyle }, { bold: true, fontSize, align: 'center' });
+              doc.moveDown(0.25);
+            }
+            if (block.headers.length) {
+              const text = block.headers.join('  |  ');
+              renderPdfTextBlock({ ...block, text, runs: [{ text, ...emptyInlineStyle() }], style: tableLineStyle }, { bold: true, fontSize: Math.max(8, fontSize - 1), align: block.align || 'left' });
+              doc.moveDown(0.18);
+            }
+            block.rows.forEach((row) => {
+              const runs = row.flatMap((cell, index) => [
+                { text: cell.text, ...emptyInlineStyle(), bold: Boolean(cell.header) },
+                ...(index < row.length - 1 ? [{ text: '  |  ', ...emptyInlineStyle() }] : [])
+              ]);
+              renderPdfTextBlock({ ...block, text: row.map((cell) => cell.text).join('  |  '), runs, style: tableLineStyle }, { fontSize: Math.max(8, fontSize - 1), align: block.align || 'left' });
+              doc.moveDown(0.16);
+            });
+            if (block.summary) {
+              renderPdfTextBlock({ ...block, text: `Summary: ${block.summary}`, runs: [{ text: `Summary: ${block.summary}`, ...emptyInlineStyle() }], style: tableLineStyle }, { italic: true, fontSize: Math.max(8, fontSize - 1), align: 'left' });
+            }
+            doc.moveDown(0.35);
+          } else if (block.type === 'h1' || block.type === 'h2') {
             doc.moveDown(0.7);
             renderPdfTextBlock(block, { bold: true, fontSize: 13.5, align: 'left' });
             doc.moveDown(0.25);
@@ -1102,6 +1369,10 @@ async function generateEpubExport({ project, chapters = [], formatting = {}, met
       .replace(/'/g, '&#39;');
 
   const sanitizeXhtmlBody = (html = '') => {
+    const hasSemanticMarkup = /<table\b|data-block-id\s*=|semantic-drop-cap|semantic-text-art|<(?:a|sup|sub|mark|s|strike|del)\b|background-color\s*:|line-through\s*:/i.test(String(html || ''));
+    if (hasSemanticMarkup) {
+      return escapeNamedEntitiesForXhtml(sanitizeSemanticHtml(html)) || '<p>&#160;</p>';
+    }
     const blocks = parseHtmlBlocks(html);
     if (blocks.length === 0) return '<p>&#160;</p>';
     const renderRuns = (block) => (block.runs || [{ text: block.text }]).map((run) => {
@@ -1349,6 +1620,47 @@ figure.page-photo figcaption {
   text-indent: 0;
   margin-top: 0.4em;
 }
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1em 0;
+  font-size: 0.9em;
+}
+caption {
+  caption-side: top;
+  text-align: left;
+  font-weight: bold;
+  margin-bottom: 0.4em;
+}
+th, td {
+  border: 1px solid #B7B7B7;
+  padding: 0.35em;
+  text-align: left;
+  vertical-align: top;
+}
+th { font-weight: bold; background-color: #E7E5E4; }
+.table-summary { font-size: 0.85em; font-style: italic; }
+.semantic-drop-cap::first-letter,
+.semantic-drop-cap > p:first-child::first-letter {
+  float: left;
+  font-size: 3.2em;
+  line-height: 0.82;
+  padding-right: 0.12em;
+  font-weight: bold;
+}
+.semantic-text-art {
+  font-weight: bold;
+  text-transform: uppercase;
+  color: #92400E;
+}
+@supports (-webkit-text-stroke: 1px #000) {
+  .semantic-text-art {
+    color: transparent;
+    -webkit-text-stroke: 1px #92400E;
+  }
+}
+a { text-decoration: underline; }
+mark { background-color: #FFF3B0; color: inherit; }
 `;
   oebps.file('styles.css', css);
 
@@ -1366,7 +1678,8 @@ figure.page-photo figcaption {
     if (match) {
       const mime = match[1];
       const base64Data = match[2];
-      const safeFile = `images/asset-${idx + 1}-${asset.filename.replace(/[^a-zA-Z0-9._-]/g, '')}`;
+      const filename = String(asset.filename || asset.originalName || `asset-${idx + 1}.jpg`);
+      const safeFile = `images/asset-${idx + 1}-${filename.replace(/[^a-zA-Z0-9._-]/g, '')}`;
       oebps.file(safeFile, Buffer.from(base64Data, 'base64'));
       manifestItems.push(`<item id="img-${idx + 1}" href="${safeFile}" media-type="${mime}"/>`);
       assetHrefByDataUrl.set(asset.data_url, safeFile);
@@ -1473,8 +1786,8 @@ figure.page-photo figcaption {
         oebps.file(href, image.buffer);
         manifestItems.push(`<item id="page-photo-${pagePhotoCounter}" href="${href}" media-type="${image.mimeType || 'image/jpeg'}"/>`);
       }
-      const caption = image.location ? `${image.caption} — ${image.location}` : image.caption;
-      return `<figure class="page-photo"><img src="${href}" alt="${escapeXml(image.alt || caption || sec.title)}"/>${caption ? `<figcaption>${escapeXml(caption)}</figcaption>` : ''}</figure>`;
+      const caption = imageCaptionText(image);
+      return `<figure class="page-photo"${image.assetId ? ` data-asset-id="${escapeXml(image.assetId)}"` : ''}><img src="${href}" alt="${escapeXml(image.alt || image.caption || sec.title)}"/>${caption ? `<figcaption>${escapeXml(caption)}</figcaption>` : ''}</figure>`;
     }).join('\n    ');
     const xhtml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>

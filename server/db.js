@@ -6,6 +6,7 @@ const { STARTER_TEMPLATES } = require('./templatesData');
 const { isDemoModeEnabled } = require('./demoMode');
 const { countWordsFromHtml } = require('./textUtils');
 const { ensureAdditiveColumn } = require('./migrationReport');
+const { sanitizeRichHtml, sanitizeSemanticHtml } = require('../shared/richText.mjs');
 
 const dbPath = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'publisher.db');
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -24,11 +25,6 @@ function verifyPassword(password, hash, salt) {
   return crypto.timingSafeEqual(Buffer.from(computed, 'hex'), Buffer.from(hash, 'hex'));
 }
 
-const RICH_TEXT_ALLOWED_TAGS = new Set([
-  'p', 'br', 'div', 'strong', 'b', 'em', 'i', 'u', 'span', 'ul', 'ol', 'li',
-  'blockquote', 'h1', 'h2', 'h3', 'h4'
-]);
-
 function escapeHtml(value) {
   return String(value || '')
     .replace(/&/g, '&amp;')
@@ -38,40 +34,9 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+// Browser and server deliberately share one sanitizer and conformance corpus.
 function sanitizeRichHtmlServer(value = '') {
-  let html = String(value || '')
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<(script|style|iframe|object|embed|svg|math)[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-    .replace(/<(script|style|iframe|object|embed|svg|math)\b[^>]*\/?\s*>/gi, '');
-
-  return html.replace(/<\/?([a-z0-9]+)\b([^>]*)>/gi, (tag, rawName, rawAttributes) => {
-    const name = String(rawName).toLowerCase();
-    if (!RICH_TEXT_ALLOWED_TAGS.has(name)) return '';
-    if (/^<\//.test(tag)) return name === 'br' ? '' : `</${name}>`;
-    if (name === 'br') return '<br />';
-    const styleMatch = String(rawAttributes || '').match(/\bstyle\s*=\s*(["'])(.*?)\1/i);
-    const acceptedStyles = [];
-    if (styleMatch) {
-      for (const declaration of styleMatch[2].split(';')) {
-        const colon = declaration.indexOf(':');
-        if (colon < 0) continue;
-        const property = declaration.slice(0, colon).trim().toLowerCase();
-        const styleValue = declaration.slice(colon + 1).trim();
-        if (property === 'text-align' && /^(left|center|right|justify)$/i.test(styleValue)) {
-          acceptedStyles.push(`text-align:${styleValue.toLowerCase()}`);
-        } else if (property === 'color' && /^(#[0-9a-f]{3,8}|rgba?\([0-9.,%\s]+\))$/i.test(styleValue)) {
-          acceptedStyles.push(`color:${styleValue}`);
-        } else if (property === 'font-weight' && /^(bold|[1-9]00)$/i.test(styleValue)) {
-          acceptedStyles.push(`font-weight:${styleValue}`);
-        } else if (property === 'font-style' && /^(italic|normal)$/i.test(styleValue)) {
-          acceptedStyles.push(`font-style:${styleValue}`);
-        } else if (property === 'text-decoration' && /^(underline|line-through|none)$/i.test(styleValue)) {
-          acceptedStyles.push(`text-decoration:${styleValue}`);
-        }
-      }
-    }
-    return `<${name}${acceptedStyles.length ? ` style="${escapeHtml(acceptedStyles.join(';'))}"` : ''}>`;
-  });
+  return sanitizeRichHtml(value);
 }
 
 function toRichHtml(value) {
@@ -690,5 +655,6 @@ module.exports = {
   verifyPassword,
   countWordsFromHtml,
   sanitizeRichHtmlServer,
+  sanitizeSemanticHtml,
   syncStructuredContentToHtml
 };

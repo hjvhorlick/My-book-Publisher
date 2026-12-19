@@ -1,5 +1,8 @@
+import { sanitizeLinkHref } from './semanticSchema.mjs';
+
 const ALLOWED_TAGS = new Set([
-  'p', 'br', 'div', 'strong', 'b', 'em', 'i', 'u', 'span', 'ul', 'ol', 'li',
+  'p', 'br', 'div', 'strong', 'b', 'em', 'i', 'u', 's', 'strike', 'del',
+  'sup', 'sub', 'mark', 'a', 'span', 'ul', 'ol', 'li',
   'blockquote', 'h1', 'h2', 'h3', 'h4'
 ]);
 
@@ -10,6 +13,16 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function decodeAttributeValue(value) {
+  return String(value || '')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/gi, '&');
 }
 
 function sanitizeStyle(styleText) {
@@ -29,6 +42,8 @@ function sanitizeStyle(styleText) {
       accepted.push(`font-style:${value}`);
     } else if (property === 'text-decoration' && /^(underline|line-through|none)$/i.test(value)) {
       accepted.push(`text-decoration:${value}`);
+    } else if (property === 'background-color' && /^(#[0-9a-f]{3,8}|rgba?\([0-9.,%\s]+\))$/i.test(value)) {
+      accepted.push(`background-color:${value}`);
     }
   }
   return accepted.join(';');
@@ -40,17 +55,104 @@ export function sanitizeRichHtml(value = '') {
     .replace(/<(script|style|iframe|object|embed|svg|math)[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
     .replace(/<(script|style|iframe|object|embed|svg|math)\b[^>]*\/?\s*>/gi, '');
 
+  const openTags = [];
   html = html.replace(/<\/?([a-z0-9]+)\b([^>]*)>/gi, (tag, rawName, rawAttributes) => {
     const name = String(rawName).toLowerCase();
     if (!ALLOWED_TAGS.has(name)) return '';
     const closing = /^<\//.test(tag);
-    if (closing) return name === 'br' ? '' : `</${name}>`;
+    if (closing) {
+      if (name === 'br') return '';
+      const openIndex = openTags.lastIndexOf(name);
+      if (openIndex < 0) return '';
+      openTags.length = openIndex;
+      return `</${name}>`;
+    }
     if (name === 'br') return '<br />';
     const styleMatch = String(rawAttributes || '').match(/\bstyle\s*=\s*(["'])(.*?)\1/i);
-    const safeStyle = styleMatch ? sanitizeStyle(styleMatch[2]) : '';
-    return `<${name}${safeStyle ? ` style="${escapeHtml(safeStyle)}"` : ''}>`;
+    const safeStyle = styleMatch ? sanitizeStyle(decodeAttributeValue(styleMatch[2])) : '';
+    const hrefMatch = String(rawAttributes || '').match(/\bhref\s*=\s*(["'])(.*?)\1/i);
+    const safeHref = name === 'a' && hrefMatch ? sanitizeLinkHref(decodeAttributeValue(hrefMatch[2])) : '';
+    if (name === 'a' && !safeHref) return '';
+    if (!/\/\s*>$/.test(tag)) openTags.push(name);
+    return `<${name}${safeHref ? ` href="${escapeHtml(safeHref)}"` : ''}${safeStyle ? ` style="${escapeHtml(safeStyle)}"` : ''}>`;
   });
 
+  return html;
+}
+
+const SEMANTIC_ALLOWED_TAGS = new Set([
+  ...ALLOWED_TAGS, 'table', 'caption', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
+  'figure', 'figcaption', 'img', 'aside'
+]);
+
+function sanitizeSemanticStyle(value = '') {
+  const base = sanitizeStyle(value);
+  const accepted = base ? base.split(';') : [];
+  for (const declaration of String(value || '').split(';')) {
+    const colon = declaration.indexOf(':');
+    if (colon < 0) continue;
+    const property = declaration.slice(0, colon).trim().toLowerCase();
+    const cssValue = declaration.slice(colon + 1).trim();
+    if (['margin-top', 'margin-bottom', 'padding-left', 'text-indent'].includes(property)
+      && /^-?\d+(?:\.\d+)?pt$/i.test(cssValue)) accepted.push(`${property}:${cssValue}`);
+    else if (property === 'line-height' && /^(?:1(?:\.\d+)?|2(?:\.\d+)?|3)$/.test(cssValue)) accepted.push(`line-height:${cssValue}`);
+    else if (['break-after', 'page-break-after'].includes(property) && /^(avoid|auto)$/i.test(cssValue)) accepted.push(`${property}:${cssValue.toLowerCase()}`);
+  }
+  return [...new Set(accepted)].join(';');
+}
+
+function sanitizeImageSrc(value = '') {
+  const src = String(value || '').trim();
+  if (/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=\s]+$/i.test(src)) return src.replace(/\s/g, '');
+  if ((src.startsWith('/') && !src.startsWith('//')) || /^https:\/\//i.test(src)) return src;
+  return '';
+}
+
+/** Sanitize the validated canonical renderer's interchange HTML, including
+ * semantic tables/figures and approved block styles. This is not the inline
+ * editor sanitizer; author inline HTML still goes through sanitizeRichHtml. */
+export function sanitizeSemanticHtml(value = '') {
+  let html = String(value || '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style|iframe|object|embed|svg|math)[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<(script|style|iframe|object|embed|svg|math)\b[^>]*\/?\s*>/gi, '');
+  const openTags = [];
+  html = html.replace(/<\/?([a-z0-9]+)\b([^>]*)>/gi, (tag, rawName, rawAttributes) => {
+    const name = String(rawName).toLowerCase();
+    if (!SEMANTIC_ALLOWED_TAGS.has(name)) return '';
+    const closing = /^<\//.test(tag);
+    if (closing) {
+      if (['br', 'img'].includes(name)) return '';
+      const openIndex = openTags.lastIndexOf(name);
+      if (openIndex < 0) return '';
+      openTags.length = openIndex;
+      return `</${name}>`;
+    }
+    if (name === 'br') return '<br />';
+    const attributes = String(rawAttributes || '');
+    const readAttribute = (attribute) => decodeAttributeValue(attributes.match(new RegExp(`(?:^|\\s)${attribute}\\s*=\\s*(["'])(.*?)\\1`, 'i'))?.[2] || '');
+    const safeStyle = sanitizeSemanticStyle(readAttribute('style'));
+    const safeHref = name === 'a' ? sanitizeLinkHref(readAttribute('href')) : '';
+    const safeSrc = name === 'img' ? sanitizeImageSrc(readAttribute('src')) : '';
+    if (name === 'a' && !safeHref) return '';
+    if (name === 'img' && !safeSrc) return '';
+    const output = [`<${name}`];
+    if (safeHref) output.push(` href="${escapeHtml(safeHref)}"`);
+    if (safeSrc) output.push(` src="${escapeHtml(safeSrc)}"`);
+    for (const attribute of ['alt', 'title', 'scope', 'colspan', 'rowspan', 'id', 'class', 'role', 'aria-describedby', 'data-block-id', 'data-block-field', 'data-block-type', 'data-asset-id', 'data-keep-with-next']) {
+      const attributeValue = readAttribute(attribute);
+      if (!attributeValue) continue;
+      if (['colspan', 'rowspan'].includes(attribute) && !/^\d{1,2}$/.test(attributeValue)) continue;
+      if (attribute === 'scope' && !/^(row|col|rowgroup|colgroup)$/i.test(attributeValue)) continue;
+      if (['id', 'class', 'role', 'aria-describedby', 'data-block-id', 'data-block-field', 'data-block-type', 'data-asset-id', 'data-keep-with-next'].includes(attribute)
+        && !/^[a-zA-Z0-9_ :.-]+$/.test(attributeValue)) continue;
+      output.push(` ${attribute}="${escapeHtml(attributeValue)}"`);
+    }
+    if (safeStyle) output.push(` style="${escapeHtml(safeStyle)}"`);
+    output.push(name === 'img' ? ' />' : '>');
+    if (!['img'].includes(name) && !/\/\s*>$/.test(tag)) openTags.push(name);
+    return output.join('');
+  });
   return html;
 }
 
@@ -65,7 +167,7 @@ export function plainTextToRichHtml(value = '') {
 
 export function normalizeRichHtml(value = '') {
   const input = String(value || '');
-  if (/<\/?(p|br|div|strong|b|em|i|u|span|ul|ol|li|blockquote|h[1-4])\b/i.test(input)) {
+  if (/<\/?(p|br|div|strong|b|em|i|u|s|strike|del|sup|sub|mark|a|span|ul|ol|li|blockquote|h[1-4])\b/i.test(input)) {
     return sanitizeRichHtml(input);
   }
   return plainTextToRichHtml(input);

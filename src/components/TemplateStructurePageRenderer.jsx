@@ -3,8 +3,12 @@ import { getTemplatePageStructures } from '../data/templatePageStructures';
 import { getAiFieldProfile } from '../data/aiPromptCatalog';
 import { getImageSlotRule } from '../data/slotRules';
 import RichTextField from './RichTextField';
+import TableInspector from './TableInspector';
 import { richHtmlToPlainText } from '../utils/richText';
 import { buildLegacyPageSavePatch } from '../../shared/legacyContent.mjs';
+import { legacyChapterToCanonical } from '../../shared/documentModel.mjs';
+import { getTableFromBlock } from '../../shared/semanticFormatting.mjs';
+import { blockStyleToReactStyle, normalizeTable } from '../../shared/semanticSchema.mjs';
 import {
   blockCapabilityNotice,
   getCategoryBlockDescriptors
@@ -131,6 +135,8 @@ export default function TemplateStructurePageRenderer({
   const [draftSubtitle, setDraftSubtitle] = useState(chapter.subtitle || '');
   const [draftData, setDraftData] = useState(incomingStructuredData);
   const [hasDraftChanges, setHasDraftChanges] = useState(false);
+  const [tableInspectorOpen, setTableInspectorOpen] = useState(false);
+  const semanticDraftRef = useRef({});
   const saveCallbackRef = useRef(onSaveChapter);
   // This only deduplicates the same draft revision; it never chains requests.
   // The workspace's chapter coordinator owns transport ordering.
@@ -149,6 +155,8 @@ export default function TemplateStructurePageRenderer({
   const detailSlotCount = Math.max(structure.photoSlots || 1, 1);
   const copy = DEFAULT_COPY[categoryId] || DEFAULT_COPY.photobook;
   const blockDescriptors = getCategoryBlockDescriptors(categoryId);
+  const canonicalPage = chapter.canonicalData?.pages?.[pageIndex]
+    || (pageIndex === 0 && !chapter.canonicalData ? legacyChapterToCanonical(chapter, { categoryId })?.pages?.[0] : null);
   const textColor = palette.pageText;
 
   useEffect(() => {
@@ -196,6 +204,20 @@ export default function TemplateStructurePageRenderer({
     markDraftDirty();
   };
 
+  const saveSemanticBlock = (field, semantic = {}) => {
+    if (!editable || !canonicalPage) return;
+    const block = canonicalPage.blocks?.find((item) => (item.props?.field || item.compatibility?.field) === field);
+    if (!block) return;
+    const previous = semanticDraftRef.current[field] || { id: block.id };
+    const operation = { ...previous, id: block.id };
+    if (Object.prototype.hasOwnProperty.call(semantic, 'style')) operation.style = semantic.style || {};
+    if (Object.prototype.hasOwnProperty.call(semantic, 'props')) operation.props = { ...(previous.props || {}), ...(semantic.props || {}) };
+    semanticDraftRef.current = { ...semanticDraftRef.current, [field]: operation };
+    // Trigger the same draft render/autosave path even when the words did not change.
+    setDraftData((current) => ({ ...current }));
+    markDraftDirty();
+  };
+
   const saveCaption = (index, key, value) => {
     if (!editable) return;
     setDraftData((previous) => {
@@ -220,16 +242,21 @@ export default function TemplateStructurePageRenderer({
     markDraftDirty();
   };
 
-  const buildSavePatch = (titleValue, subtitleValue, dataValue) => (
-    buildLegacyPageSavePatch({
+  const buildSavePatch = (titleValue, subtitleValue, dataValue) => {
+    const legacyPatch = buildLegacyPageSavePatch({
       categoryId,
       titleValue,
       subtitleValue,
       dataValue,
       sectionType: chapter.sectionType,
       layoutId: visualTemplate.layoutId
-    })
-  );
+    });
+    const blocks = Object.values(semanticDraftRef.current).filter((operation) => operation?.id);
+    return {
+      ...legacyPatch,
+      ...(canonicalPage?.id && blocks.length > 0 ? { semanticPatch: { pageId: canonicalPage.id, blocks } } : {})
+    };
+  };
 
   const flushDraft = useCallback(() => {
     if (!editable || !chapter?.id || !saveCallbackRef.current) {
@@ -378,9 +405,15 @@ export default function TemplateStructurePageRenderer({
     maxWords: options.maxWords
   });
 
+  const semanticFieldProps = (field) => ({
+    semanticBlock: canonicalPage?.blocks?.find((block) => (block.props?.field || block.compatibility?.field) === field) || null,
+    onSemanticChange: (semantic) => saveSemanticBlock(field, semantic)
+  });
+
   const textArea = (field, value, options = {}) => {
     const profile = getAiFieldProfile(categoryId, field);
     const registryDescriptor = blockDescriptors.find((descriptor) => descriptor.field === field);
+    const semanticBlock = canonicalPage?.blocks?.find((block) => (block.props?.field || block.compatibility?.field) === field) || null;
     const fieldLabel = options.fieldLabel || registryDescriptor?.accessibleLabel || profile.label;
     const maxWords = options.maxWords || Math.max(20, Math.min(
       profile.maxWords,
@@ -403,6 +436,8 @@ export default function TemplateStructurePageRenderer({
           readOnly={!editable}
           value={value ?? ''}
           onChange={(html) => updateText(field, html)}
+          onSemanticChange={(semantic) => saveSemanticBlock(field, semantic)}
+          semanticBlock={semanticBlock}
           onBlur={handleDraftBlur}
           placeholder={placeholder}
           className={`focus:outline-none break-words ${options.className || ''}`}
@@ -415,6 +450,51 @@ export default function TemplateStructurePageRenderer({
           aiConfigured={aiConfigured}
           aiContext={makeAiContext(field, { ...options, fieldLabel, maxWords })}
           onOpenAiSettings={onOpenAiSettings}
+        />
+      </div>
+    );
+  };
+
+  const semanticTableArea = () => {
+    const block = canonicalPage?.blocks?.find((item) => (item.props?.field || item.compatibility?.field) === 'dataTable') || null;
+    const table = normalizeTable(sd.dataTable || (block ? getTableFromBlock(block) : {}));
+    const summaryId = `table-summary-${String(block?.id || 'legacy').replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+    const hasTable = table.headers.length > 0 || table.rows.length > 0;
+    const saveTable = ({ table: nextTable, style }) => {
+      setDraftData((current) => ({ ...current, dataTable: nextTable }));
+      saveSemanticBlock('dataTable', {
+        style,
+        props: {
+          value: nextTable,
+          caption: nextTable.caption,
+          headers: nextTable.headers,
+          rows: nextTable.rows,
+          summary: nextTable.summary
+        }
+      });
+      setTableInspectorOpen(false);
+      queueMicrotask(() => handleDraftBlur());
+    };
+    return (
+      <div className="min-w-0 space-y-2" style={blockStyleToReactStyle(block?.style)}>
+        {hasTable ? (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-[10px] sm:text-xs" aria-describedby={table.summary ? summaryId : undefined}>
+              {table.caption && <caption className="pb-1.5 text-left font-extrabold" style={{ color: palette.accent }}>{table.caption}</caption>}
+              {table.headers.length > 0 && <thead><tr>{table.headers.map((header, index) => <th key={`head-${index}`} scope="col" className="border-b px-2 py-1.5 font-extrabold" style={{ borderColor: palette.border }}>{header}</th>)}</tr></thead>}
+              <tbody>{table.rows.map((row, rowIndex) => <tr key={`row-${rowIndex}`}>{row.map((cell, cellIndex) => <td key={`cell-${rowIndex}-${cellIndex}`} className="border-b px-2 py-1.5 align-top" style={{ borderColor: `${palette.border}55` }}>{cell}</td>)}</tr>)}</tbody>
+            </table>
+          </div>
+        ) : null}
+        {table.summary && <p id={summaryId} className="text-[10px] leading-relaxed opacity-75">{table.summary}</p>}
+        {editable && <button type="button" onClick={() => setTableInspectorOpen(true)} aria-label="Edit semantic table" className="min-h-9 rounded-lg bg-slate-900/85 px-3 text-[10px] font-bold text-amber-50 shadow hover:bg-slate-900">Edit table</button>}
+        {textArea('tableNotes', sd.tableNotes || copy.table, { rows: 3, className: 'text-xs', fieldLabel: 'Reference notes' })}
+        <TableInspector
+          open={tableInspectorOpen}
+          value={table}
+          semanticBlock={block ? { ...block, props: { ...(block.props || {}), value: table } } : null}
+          onCancel={() => setTableInspectorOpen(false)}
+          onSave={saveTable}
         />
       </div>
     );
@@ -443,6 +523,7 @@ export default function TemplateStructurePageRenderer({
           readOnly={!editable}
           value={currentValue}
           onChange={(text) => saveBlock(field, text)}
+          {...semanticFieldProps(field)}
           onBlur={handleDraftBlur}
           placeholder={options.placeholder || `Tap Edit to add ${label.toLowerCase()}…`}
           ariaLabel={fieldLabel}
@@ -535,6 +616,7 @@ export default function TemplateStructurePageRenderer({
         saveBlock('ingredientsHtml', html);
         updateRecipeLines('ingredients', richHtmlToPlainText(html));
       }}
+      {...semanticFieldProps('ingredientsHtml')}
       onBlur={handleDraftBlur}
       placeholder="Tap Edit to add ingredients — one per line…"
       className="text-xs sm:text-sm"
@@ -555,6 +637,7 @@ export default function TemplateStructurePageRenderer({
         saveBlock('stepsHtml', html);
         updateRecipeLines('steps', richHtmlToPlainText(html));
       }}
+      {...semanticFieldProps('stepsHtml')}
       onBlur={handleDraftBlur}
       placeholder="Tap Edit to add the preparation steps…"
       className="text-xs sm:text-sm"
@@ -1248,7 +1331,7 @@ export default function TemplateStructurePageRenderer({
           </div>
           <div className={`md:col-span-6 space-y-3 ${isFlipped ? 'md:order-1' : 'md:order-2'}`}>
             {card('Overview & Procedure', textArea('overview', guideText, { rows: 5, className: 'text-xs sm:text-sm' }))}
-            {card('Reference Table', textArea('tableNotes', sd.tableNotes || copy.table, { rows: 6, className: 'text-xs font-mono' }))}
+            {card('Reference Table', semanticTableArea())}
           </div>
         </div>
       );
@@ -1295,7 +1378,7 @@ export default function TemplateStructurePageRenderer({
             {card('Option A · Field Notes', textArea('comparisonLeft', sd.comparisonLeft || '', { rows: 6, className: 'text-xs sm:text-sm' }), { variant: 4 })}
             {card('Option B · Field Notes', textArea('comparisonRight', sd.comparisonRight || '', { rows: 6, className: 'text-xs sm:text-sm' }), { variant: 4 })}
           </div>
-          {card('Decision Checklist & Reference Matrix', textArea('tableNotes', sd.tableNotes || copy.table, { rows: 5, className: 'text-xs font-mono' }), { variant: 4 })}
+          {card('Decision Checklist & Reference Matrix', semanticTableArea(), { variant: 4 })}
         </div>
       );
     }
@@ -1310,7 +1393,7 @@ export default function TemplateStructurePageRenderer({
             {card('Master Checklist', textArea('calloutBody', sd.calloutBody || copy.tip, { rows: 5, className: 'text-xs sm:text-sm' }))}
           </div>
           <div className="md:col-span-7">
-            {card('Comparison Matrix', textArea('tableNotes', sd.tableNotes || copy.table, { rows: 6, className: 'text-xs font-mono' }))}
+            {card('Comparison Matrix', semanticTableArea())}
           </div>
         </div>
       </div>
@@ -1444,6 +1527,7 @@ export default function TemplateStructurePageRenderer({
               value={sd.byline || ''}
               readOnly={!editable}
               onChange={(text) => saveBlock('byline', text)}
+              {...semanticFieldProps('byline')}
               onBlur={handleDraftBlur}
               placeholder="Tap Edit for the author credit…"
               className="text-xs italic"

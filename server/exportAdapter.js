@@ -5,7 +5,7 @@ const { model, chapterFromRow } = require('./canonicalDocument');
  * Canonical data is authoritative when it is present; the original canonical
  * JSON is retained for versioned JSON backup and subsequent saves.
  */
-function chapterForLegacyExport(row) {
+function chapterForLegacyExport(row, assets = []) {
   if (!row?.canonical_data_json && !row?.canonicalData) return row;
   const chapter = chapterFromRow(row);
   const canonical = chapter.canonicalData;
@@ -30,7 +30,10 @@ function chapterForLegacyExport(row) {
     guidance_json: JSON.stringify(derived.guidance || {}),
     // Keep the stored canonical payload, not a second serialization of the
     // temporary API-shaped derivation.
-    canonical_data_json: row.canonical_data_json || JSON.stringify(canonical)
+    canonical_data_json: row.canonical_data_json || JSON.stringify(canonical),
+    // Read-only export context; never persisted back over the chapter row.
+    canonicalData: canonical,
+    exportAssets: assets
   };
 }
 
