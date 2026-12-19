@@ -62,6 +62,38 @@ const DEFAULT_COPY = {
   book: { prose: '' }
 };
 
+const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value || {}, key);
+const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+function mergeDraftProps(current = {}, patch = {}) {
+  const result = { ...current };
+  for (const [key, value] of Object.entries(patch || {})) {
+    result[key] = isObject(result[key]) && isObject(value)
+      ? mergeDraftProps(result[key], value)
+      : value;
+  }
+  return result;
+}
+
+/** Mirror pending semantic operations into the working page used by previews
+ * and inspectors. The operations themselves remain the only save payload. */
+function applySemanticDraftToPage(page, draft = {}) {
+  if (!page || Object.keys(draft).length === 0) return page;
+  return {
+    ...page,
+    blocks: (page.blocks || []).map((block) => {
+      const field = block.props?.field || block.compatibility?.field;
+      const operation = draft[field];
+      if (!operation) return block;
+      return {
+        ...block,
+        ...(hasOwn(operation, 'style') ? { style: operation.style || {} } : {}),
+        ...(hasOwn(operation, 'props') ? { props: mergeDraftProps(block.props || {}, operation.props || {}) } : {})
+      };
+    })
+  };
+}
+
 function StudioTabletShell({ children }) {
   return (
     <div
@@ -158,8 +190,9 @@ export default function TemplateStructurePageRenderer({
   const detailSlotCount = Math.max(structure.photoSlots || 1, 1);
   const copy = DEFAULT_COPY[categoryId] || DEFAULT_COPY.photobook;
   const blockDescriptors = getCategoryBlockDescriptors(categoryId);
-  const canonicalPage = chapter.canonicalData?.pages?.[pageIndex]
+  const savedCanonicalPage = chapter.canonicalData?.pages?.[pageIndex]
     || (pageIndex === 0 && !chapter.canonicalData ? legacyChapterToCanonical(chapter, { categoryId })?.pages?.[0] : null);
+  const canonicalPage = applySemanticDraftToPage(savedCanonicalPage, semanticDraftRef.current);
   const textColor = palette.pageText;
 
   useEffect(() => {

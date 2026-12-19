@@ -77,7 +77,7 @@ export default function ExportPublishView({
   const currentChapter = chapters[activeChapterIndex] || chapters[0] || null;
   const currentChapterPages = getChapterPages(currentChapter);
   const currentPageIndex = Math.max(0, Math.min(activePageIndex, Math.max(0, currentChapterPages.length - 1)));
-  const currentPageChapter = getChapterPageForEditor(currentChapter, currentPageIndex);
+  const currentPageChapter = getChapterPageForEditor(currentChapter, currentPageIndex, { categoryId: activeCategory.id });
 
   const handleDownload = async (format) => {
     setDownloadingFormat(format);
