@@ -1081,7 +1081,7 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
   backSections.forEach((s, idx) => appendSectionBlocks(s.title, '', s.contentHtml, { anchor: `back-${idx + 1}` }));
 
   const doc = new Document({
-    creator: project.author_name || 'Folio & Quill Studio',
+    creator: project.author_name || 'Scenering Book Publisher',
     title: project.title,
     description: project.description || '',
     sections: [

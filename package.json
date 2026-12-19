@@ -1,7 +1,7 @@
 {
   "name": "book-publisher",
   "version": "1.0.0",
-  "description": "Folio & Quill — Browser-Based Book Writing, Design, and Publishing Studio",
+  "description": "Scenering Book Publisher — Browser-Based Book Writing, Design, and Publishing Studio",
   "main": "server/index.js",
   "scripts": {
     "dev": "FOLIO_QUILL_DEMO_MODE=true PORT=3000 node --no-warnings server/index.js",

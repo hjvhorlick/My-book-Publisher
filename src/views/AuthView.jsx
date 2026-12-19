@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Feather, Sparkles, Lock, Mail, User, ArrowRight, KeyRound, CheckCircle2 } from 'lucide-react';
+import { Feather, Sparkles, Lock, Mail, User, ArrowRight, KeyRound, CheckCircle2 } from 'lucide-react';
 import { apiRequest, setStoredToken } from '../api/client';
+import SceneringLogo from '../components/SceneringLogo';
 
 export default function AuthView({ onAuthenticated }) {
   const [mode, setMode] = useState('login'); // 'login' | 'register' | 'forgot' | 'reset'
@@ -98,12 +99,10 @@ export default function AuthView({ onAuthenticated }) {
       {/* Left Editorial Hero Showcase */}
       <div className="lg:w-7/12 bg-gradient-to-br from-[#231915] via-[#312018] to-[#1A1412] text-amber-50 p-8 sm:p-14 lg:p-20 flex flex-col justify-between relative overflow-hidden">
         <div className="relative z-10 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-amber-600/20 border border-amber-400/30 flex items-center justify-center text-amber-300">
-            <BookOpen className="w-5 h-5" />
-          </div>
+          <SceneringLogo size={44} className="shrink-0 drop-shadow-lg" />
           <div>
             <span className="font-serif font-bold text-xl tracking-tight block leading-none">
-              Folio &amp; Quill
+              Scenering Book Publisher
             </span>
             <span className="text-[11px] uppercase tracking-widest text-amber-300/80">
               Literary Writing &amp; Publishing Studio

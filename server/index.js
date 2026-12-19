@@ -36,7 +36,7 @@ function createApp() {
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'Folio & Quill Book Publishing Studio', timestamp: new Date().toISOString() });
+    res.json({ status: 'ok', service: 'Scenering Book Publisher', timestamp: new Date().toISOString() });
   });
 
   // API routes
@@ -93,7 +93,7 @@ async function startServer() {
   }
 
   activeHttpServer = app.listen(port, '0.0.0.0', () => {
-    console.log(`Folio & Quill Book Publishing Studio listening on http://0.0.0.0:${port}`);
+    console.log(`Scenering Book Publisher listening on http://0.0.0.0:${port}`);
   });
   return activeHttpServer;
 }

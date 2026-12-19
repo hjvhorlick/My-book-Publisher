@@ -1,4 +1,4 @@
-# Folio & Quill — Book Publishing Studio
+# Scenering Book Publisher
 
 A full-stack writing and publishing app built with React, Vite, Express, and SQLite. Authors choose a book category and visual template, plan a chapter Index, write in per-page editors, and export a manuscript.
 

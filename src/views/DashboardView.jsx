@@ -11,6 +11,7 @@ import {
   TEMPLATES_BY_CATEGORY
 } from '../data/visualTemplatesCatalog';
 import TemplateVisualPreview from '../components/TemplateVisualPreview';
+import SceneringLogo from '../components/SceneringLogo';
 
 const CLASSICAL_SERIF =
   '"Playfair Display", "Cinzel", "Cormorant Garamond", "Newsreader", "Lora", Georgia, "Times New Roman", serif';
@@ -49,6 +50,18 @@ export default function DashboardView({
             '0 28px 65px rgba(0, 0, 0, 0.85), 0 8px 30px rgba(229, 184, 75, 0.22), inset 0 0 0 4px rgba(8, 24, 56, 0.9), inset 0 0 0 5px rgba(229, 184, 75, 0.35)'
         }}
       >
+        <div className="flex items-center gap-3 mb-5 pb-4 border-b border-amber-300/25">
+          <SceneringLogo size={48} className="shrink-0 drop-shadow-lg" />
+          <div>
+            <div className="text-lg sm:text-2xl font-bold tracking-wide leading-none" style={{ color: '#FDE08D', textShadow: '0 2px 10px rgba(0,0,0,0.75)' }}>
+              Scenering Book Publisher
+            </div>
+            <div className="text-[11px] uppercase tracking-[0.2em] mt-1" style={{ color: '#E5B84B' }}>
+              Write · Design · Publish
+            </div>
+          </div>
+        </div>
+
         <div className="flex flex-wrap items-center gap-3 mb-4">
           <div
             className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-widest"

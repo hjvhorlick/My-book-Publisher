@@ -126,7 +126,7 @@ router.get('/:projectId/export/:format', requireAuth, async (req, res) => {
     if (format === 'json') {
       const archive = {
         exportedAt: new Date().toISOString(),
-        generator: 'Folio & Quill Book Publishing Studio',
+        generator: 'Scenering Book Publisher',
         project: hydrateProjectSummary(bundle.project),
         chapters: exportBundle.chapters.map(formatChapterRow),
         formatting: bundle.formatting,

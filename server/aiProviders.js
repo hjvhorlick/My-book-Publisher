@@ -3,6 +3,32 @@ try {
   dns.setDefaultResultOrder('ipv4first');
 } catch {}
 
+// Tracks Gemini models that recently timed out so subsequent requests fail over
+// immediately to fast working models instead of hanging on every edit.
+const slowModelCooldownUntil = new Map();
+const SLOW_MODEL_COOLDOWN_MS = 10 * 60 * 1000;
+
+function isModelCoolingDown(modelId) {
+  const until = slowModelCooldownUntil.get(modelId);
+  if (!until) return false;
+  if (Date.now() > until) {
+    slowModelCooldownUntil.delete(modelId);
+    return false;
+  }
+  return true;
+}
+
+function markModelSlow(modelId) {
+  slowModelCooldownUntil.set(modelId, Date.now() + SLOW_MODEL_COOLDOWN_MS);
+}
+
+function orderedGeminiCandidates(preferredModel, fallbacks) {
+  const unique = [preferredModel, ...fallbacks].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
+  const warm = unique.filter((m) => !isModelCoolingDown(m));
+  const cool = unique.filter((m) => isModelCoolingDown(m));
+  return warm.length > 0 ? [...warm, ...cool] : unique;
+}
+
 const PROVIDERS = Object.freeze({
   gemini: {
     id: 'gemini',
@@ -213,12 +239,10 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
   let payload;
 
   if (provider.kind === 'gemini') {
-    const candidateModels = [
-      model,
-      'gemini-3.6-flash',
-      'gemini-3.5-flash',
+    const candidateModels = orderedGeminiCandidates(model, [
+      'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite'
-    ].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
+    ]);
 
     const effectiveKey = !isPlaceholderKey(apiKey)
       ? apiKey
@@ -229,6 +253,8 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
 
     for (const currentModel of candidateModels) {
       const usesGemini3 = /^gemini-3\./i.test(currentModel);
+      const isFlashLite = /flash-lite/i.test(currentModel);
+      const timeoutMs = isFlashLite ? 20_000 : 8_000;
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(currentModel)}:generateContent`;
       try {
         payload = await postJson(url, {
@@ -243,7 +269,8 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
             responseMimeType: 'text/plain',
             ...(usesGemini3 ? { thinkingConfig: { thinkingLevel: 'low' } } : {})
           }
-        }, 30_000);
+        }, timeoutMs);
+        slowModelCooldownUntil.delete(currentModel);
         successfulModel = currentModel;
         break;
       } catch (err) {
@@ -252,6 +279,7 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
           throw err;
         }
         const isTimeout = Boolean(err.timedOut || /timed out/i.test(err.message) || err.cause?.name === 'TimeoutError' || err.cause?.name === 'AbortError');
+        if (isTimeout) markModelSlow(currentModel);
         if (isTimeout || err.status === 503 || err.status === 404 || /high demand|temporarily unavailable/i.test(err.message)) {
           continue;
         }
@@ -269,7 +297,7 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
                 responseMimeType: 'text/plain',
                 ...(usesGemini3 ? { thinkingConfig: { thinkingLevel: 'low' } } : {})
               }
-            }, 30_000);
+            }, timeoutMs);
             successfulModel = currentModel;
             break;
           } catch (retryErr) {
@@ -397,13 +425,11 @@ async function recognizeHandwritingWithProvider({ providerId, apiKey, model, ima
     };
   }
 
-  // Gemini Vision handwriting OCR
-  const candidateModels = [
-    model,
-    'gemini-3.1-flash-lite',
-    'gemini-3.6-flash',
-    'gemini-3.5-flash'
-  ].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
+  // Gemini Vision handwriting OCR — prefer fast responsive Flash-Lite models
+  const candidateModels = orderedGeminiCandidates(model, [
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite'
+  ]);
 
   const effectiveKey = !isPlaceholderKey(apiKey)
     ? apiKey
@@ -415,6 +441,8 @@ async function recognizeHandwritingWithProvider({ providerId, apiKey, model, ima
 
   for (const currentModel of candidateModels) {
     const usesGemini3 = /^gemini-3\./i.test(currentModel);
+    const isFlashLite = /flash-lite/i.test(currentModel);
+    const timeoutMs = isFlashLite ? 15_000 : 7_000;
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(currentModel)}:generateContent`;
     try {
       payload = await postJson(url, {
@@ -435,13 +463,15 @@ async function recognizeHandwritingWithProvider({ providerId, apiKey, model, ima
           responseMimeType: 'text/plain',
           ...(usesGemini3 ? { thinkingConfig: { thinkingLevel: 'low' } } : {})
         }
-      }, 25_000);
+      }, timeoutMs);
+      slowModelCooldownUntil.delete(currentModel);
       successfulModel = currentModel;
       break;
     } catch (err) {
       lastError = err;
       if (isQuotaOrRateError(err.status, err.message)) throw err;
       const isTimeout = Boolean(err.timedOut || /timed out/i.test(err.message) || err.cause?.name === 'TimeoutError' || err.cause?.name === 'AbortError');
+      if (isTimeout) markModelSlow(currentModel);
       if (isTimeout || err.status === 503 || err.status === 404 || /high demand|temporarily unavailable/i.test(err.message)) {
         continue;
       }

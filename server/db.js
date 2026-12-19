@@ -401,8 +401,8 @@ function initDatabase() {
         const encKey = encryptCredential(process.env.GEMINI_API_KEY);
         db.prepare(`
           INSERT INTO ai_provider_settings (user_id, provider, encrypted_api_key, model, priority, created_at, updated_at)
-          VALUES ('user-demo-clara', 'gemini', ?, 'gemini-3.8-flash', 1, ?, ?)
-          ON CONFLICT(user_id, provider) DO UPDATE SET encrypted_api_key = excluded.encrypted_api_key, last_error = '', updated_at = excluded.updated_at
+          VALUES ('user-demo-clara', 'gemini', ?, 'gemini-3.5-flash-lite', 1, ?, ?)
+          ON CONFLICT(user_id, provider) DO UPDATE SET encrypted_api_key = excluded.encrypted_api_key, model = excluded.model, last_error = '', updated_at = excluded.updated_at
         `).run(encKey, new Date().toISOString(), new Date().toISOString());
       }
     } catch {}
@@ -637,9 +637,10 @@ function seedDemoAccountIfNeeded() {
           user_id, provider, encrypted_api_key, model, priority,
           request_count, prompt_tokens, completion_tokens, total_tokens,
           last_used_at, last_error, created_at, updated_at
-        ) VALUES ('user-demo-clara', 'gemini', ?, 'gemini-3.8-flash', 1, 0, 0, 0, 0, NULL, '', ?, ?)
+        ) VALUES ('user-demo-clara', 'gemini', ?, 'gemini-3.5-flash-lite', 1, 0, 0, 0, 0, NULL, '', ?, ?)
         ON CONFLICT(user_id, provider) DO UPDATE SET
           encrypted_api_key = excluded.encrypted_api_key,
+          model = excluded.model,
           last_error = '',
           updated_at = excluded.updated_at
       `).run(enc, now, now);

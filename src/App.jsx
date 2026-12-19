@@ -376,7 +376,7 @@ export default function App() {
   if (authChecking) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-600 font-bold text-base">
-        Opening CreateStudio...
+        Opening Scenering Book Publisher...
       </div>
     );
   }

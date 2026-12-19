@@ -109,7 +109,7 @@ describe('stylus handwriting recognition and ChatGPT writing desk', () => {
     });
 
     expect(result.text).toBe('Recovered draft.');
-    expect(result.model).toBe('gemini-3.6-flash');
+    expect(result.model).toBe('gemini-3.5-flash-lite');
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 

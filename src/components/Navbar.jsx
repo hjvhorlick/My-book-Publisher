@@ -1,6 +1,7 @@
 import React from 'react';
-import { Sparkles, CheckCircle2, KeyRound, LogOut } from 'lucide-react';
+import { CheckCircle2, KeyRound, LogOut } from 'lucide-react';
 import { BOOK_CATEGORIES } from '../data/visualTemplatesCatalog';
+import SceneringLogo from './SceneringLogo';
 
 const CLASSICAL_SERIF =
   '"Playfair Display", "Cinzel", "Cormorant Garamond", "Newsreader", "Lora", Georgia, "Times New Roman", serif';
@@ -64,20 +65,12 @@ export default function Navbar({
             className="flex min-w-0 items-center gap-2.5 text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FDE08D] rounded-xl"
             title="Step 1: Choose a book type or open a saved book"
           >
-            <div
-              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-transform group-hover:scale-105"
-              style={{
-                background: 'linear-gradient(145deg, #FCE38A 0%, #E5B84B 55%, #B8860B 100%)',
-                color: '#061128',
-                border: '1px solid #FFF3B8',
-                boxShadow: '0 6px 18px rgba(0,0,0,0.6), 0 0 12px rgba(245,196,81,0.35)'
-              }}
-            >
-              <Sparkles className="w-4 h-4" />
+            <div className="shrink-0 transition-transform group-hover:scale-105 rounded-xl overflow-hidden shadow-lg">
+              <SceneringLogo size={38} />
             </div>
             <span className="min-w-0" style={{ fontFamily: CLASSICAL_SERIF }}>
-              <span className="block truncate font-bold text-base sm:text-lg tracking-wider leading-none" style={{ color: '#FDE08D' }}>
-                CreateStudio
+              <span className="block truncate font-bold text-sm sm:text-lg tracking-wider leading-none" style={{ color: '#FDE08D' }}>
+                Scenering Book Publisher
               </span>
               <span className="hidden sm:block mt-0.5 text-[10px] italic tracking-wide truncate" style={{ color: '#E5B84B' }}>
                 Classical step-by-step book maker

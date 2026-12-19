@@ -9,7 +9,7 @@ const INITIAL_GEMINI_PROVIDER = {
   description: 'Connect a Google AI Studio key to use Gemini for contextual writing assistance.',
   configured: false,
   keyLastFour: '',
-  model: 'gemini-3.8-flash',
+  model: 'gemini-3.5-flash-lite',
   priority: 1,
   usage: { requests: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 },
   lastError: ''
@@ -249,7 +249,9 @@ export default function AiProviderSettingsModal({ open, onClose, onConfiguredCha
       setModelsByProvider((current) => ({ ...current, [provider.id]: models }));
       const currentModelExists = models.some((model) => model.id === provider.model);
       const preferredGemini = provider.id === 'gemini'
-        ? models.find((model) => model.id === 'gemini-3.8-flash') || models.find((model) => /flash/i.test(model.id))
+        ? models.find((model) => model.id === 'gemini-3.5-flash-lite')
+          || models.find((model) => model.id === 'gemini-3.1-flash-lite')
+          || models.find((model) => /flash/i.test(model.id))
         : null;
       const selectedModel = currentModelExists ? provider.model : (preferredGemini?.id || models[0]?.id);
       if (selectedModel) updateProvider(provider.id, { model: selectedModel });
@@ -612,7 +614,7 @@ export default function AiProviderSettingsModal({ open, onClose, onConfiguredCha
             <h3 className="text-xs font-extrabold text-[#FDE08D]">After entering your Gemini key</h3>
             <ol className="mt-2 list-decimal space-y-1 pl-4">
               <li>Save settings, then choose <strong className="text-[#FDE08D]">Test connection</strong>.</li>
-              <li>Return to a writing page, open any text block with its Edit button, and choose <strong className="text-[#FDE08D]">Write with AI</strong> or enter custom refinement instructions. CreateStudio prepares the prompt from your book, chapter, page, field, template, and existing text. Review each suggestion and explicitly Accept, Append, or Reject it before requesting another refinement or choosing Done.</li>
+              <li>Return to a writing page, open any text block with its Edit button, and choose <strong className="text-[#FDE08D]">Write with AI</strong> or enter custom refinement instructions. Scenering Book Publisher prepares the prompt from your book, chapter, page, field, template, and existing text. Review each suggestion and explicitly Accept, Append, or Reject it before requesting another refinement or choosing Done.</li>
             </ol>
           </section>
 
