@@ -7,6 +7,7 @@ data/*.db-wal
 data/backups/
 data/phase-1-artifacts/
 data/phase-3-artifacts/
+data/stylus-validation/
 uploads/*
 !uploads/.gitkeep
 .env

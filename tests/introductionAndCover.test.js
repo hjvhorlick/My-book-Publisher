@@ -3,6 +3,7 @@ import request from 'supertest';
 import path from 'node:path';
 import fs from 'node:fs';
 import JSZip from 'jszip';
+import { finalizeBookForExport } from './helpers/finalizeBookForExport.js';
 
 const testDbPath = path.join(process.cwd(), 'data', `introduction-cover-${Date.now()}.db`);
 process.env.DB_PATH = testDbPath;
@@ -41,6 +42,7 @@ describe('Introduction page and book cover design', () => {
         }]
       });
     projectId = created.body.project.id;
+    await finalizeBookForExport(app, token, projectId);
   });
 
   afterAll(() => {

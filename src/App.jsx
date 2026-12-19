@@ -485,6 +485,8 @@ export default function App() {
             project={activeProject}
             chapters={chapters}
             formatting={formatting}
+            onUpdateProject={handleUpdateProject}
+            onUpdateChapter={handleSaveChapter}
             notify={notify}
           />
         )}

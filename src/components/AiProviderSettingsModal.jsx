@@ -364,7 +364,7 @@ export default function AiProviderSettingsModal({ open, onClose, onConfiguredCha
               <KeyRound className="h-5 w-5 text-[#F5C451]" /> AI and image provider keys
             </h2>
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#F3D78B]">
-              Add your Gemini key in the first card for writing assistance. Pexels and Pixabay image-search keys are managed in the stock-image section below; all keys are encrypted on this server.
+              Add your Gemini or OpenAI key for writing assistance; the existing fallback order is used for drafts and custom refinements. Pexels and Pixabay image-search keys are managed below; all keys are encrypted on this server.
             </p>
           </div>
           <button type="button" aria-label="Close API key settings" onClick={onClose} disabled={Boolean(busyId)} className="rounded-xl p-2 text-[#FDE08D] hover:bg-white/10 disabled:opacity-40">
@@ -611,7 +611,7 @@ export default function AiProviderSettingsModal({ open, onClose, onConfiguredCha
             <h3 className="text-xs font-extrabold text-[#FDE08D]">After entering your Gemini key</h3>
             <ol className="mt-2 list-decimal space-y-1 pl-4">
               <li>Save settings, then choose <strong className="text-[#FDE08D]">Test connection</strong>.</li>
-              <li>Return to a writing page, open any text block with its Edit button, and choose <strong className="text-[#FDE08D]">Write with AI</strong> inside the editor — drafts are written to fit that block’s space. CreateStudio prepares the prompt from your book, chapter, page, field, template, and existing text; you review the draft before inserting it.</li>
+              <li>Return to a writing page, open any text block with its Edit button, and choose <strong className="text-[#FDE08D]">Write with AI</strong> or enter custom refinement instructions. CreateStudio prepares the prompt from your book, chapter, page, field, template, and existing text. Review each suggestion and explicitly Accept, Append, or Reject it before requesting another refinement or choosing Done.</li>
             </ol>
           </section>
 
