@@ -1,3 +1,12 @@
+import {
+  TEXT_LOOKS,
+  getTextLookBlockStyle,
+  getTextLookPreset,
+  getTextLookTag
+} from './textLooks.mjs';
+
+export { TEXT_LOOKS, getTextLookBlockStyle, getTextLookPreset, getTextLookTag };
+
 export const BLOCK_STYLE_SCHEMA_VERSION = 1;
 export const SEMANTIC_FORMAT_VERSION = 1;
 
@@ -10,7 +19,8 @@ export const BLOCK_STYLE_FIELDS = Object.freeze([
   'alignment',
   'keepWithNext',
   'dropCap',
-  'textArt'
+  'textArt',
+  'textLook'
 ]);
 
 const STYLE_FIELD_SET = new Set(BLOCK_STYLE_FIELDS);
@@ -58,7 +68,9 @@ export function validateBlockStyle(style, path = '$.style') {
       continue;
     }
     if (value === null || value === undefined || value === 'inherit') continue;
-    if (NUMBER_FIELDS.has(key) && !validNumber(key, value)) {
+    if (key === 'textLook' && !getTextLookPreset(value)) {
+      errors.push(`${path}.textLook is not an approved named text look.`);
+    } else if (NUMBER_FIELDS.has(key) && !validNumber(key, value)) {
       errors.push(`${path}.${key} is outside its approved numeric range.`);
     } else if (key === 'alignment' && !ALIGNMENTS.has(value)) {
       errors.push(`${path}.alignment is not an approved alignment.`);
@@ -100,27 +112,42 @@ export function hasApprovedBlockStyle(style) {
 
 export function blockStyleToCss(style) {
   const value = normalizeBlockStyle(style, { preserveUnknown: false });
+  const look = getTextLookPreset(value.textLook);
+  const resolved = { ...getTextLookBlockStyle(value.textLook), ...value };
   const declarations = [];
-  if (hasOwn(value, 'spaceBeforePt')) declarations.push(`margin-top:${value.spaceBeforePt}pt`);
-  if (hasOwn(value, 'spaceAfterPt')) declarations.push(`margin-bottom:${value.spaceAfterPt}pt`);
-  if (hasOwn(value, 'lineSpacing')) declarations.push(`line-height:${value.lineSpacing}`);
-  if (hasOwn(value, 'indentPt')) declarations.push(`padding-left:${value.indentPt}pt`);
-  if (hasOwn(value, 'firstLineIndentPt')) declarations.push(`text-indent:${value.firstLineIndentPt}pt`);
-  if (hasOwn(value, 'alignment')) declarations.push(`text-align:${value.alignment}`);
-  if (value.keepWithNext === true) declarations.push('break-after:avoid');
+  if (look) {
+    declarations.push(`font-family:${look.fontFamily}`);
+    declarations.push(`font-size:${look.fontSizePt}pt`);
+    declarations.push(`font-weight:${look.fontWeight}`);
+    declarations.push(`font-style:${look.fontStyle}`);
+  }
+  if (hasOwn(resolved, 'spaceBeforePt')) declarations.push(`margin-top:${resolved.spaceBeforePt}pt`);
+  if (hasOwn(resolved, 'spaceAfterPt')) declarations.push(`margin-bottom:${resolved.spaceAfterPt}pt`);
+  if (hasOwn(resolved, 'lineSpacing')) declarations.push(`line-height:${resolved.lineSpacing}`);
+  if (hasOwn(resolved, 'indentPt')) declarations.push(`padding-left:${resolved.indentPt}pt`);
+  if (hasOwn(resolved, 'firstLineIndentPt')) declarations.push(`text-indent:${resolved.firstLineIndentPt}pt`);
+  if (hasOwn(resolved, 'alignment')) declarations.push(`text-align:${resolved.alignment}`);
+  if (resolved.keepWithNext === true) declarations.push('break-after:avoid');
   return declarations.join(';');
 }
 
 export function blockStyleToReactStyle(style) {
   const value = normalizeBlockStyle(style, { preserveUnknown: false });
-  const result = {};
-  if (hasOwn(value, 'spaceBeforePt')) result.marginTop = `${value.spaceBeforePt}pt`;
-  if (hasOwn(value, 'spaceAfterPt')) result.marginBottom = `${value.spaceAfterPt}pt`;
-  if (hasOwn(value, 'lineSpacing')) result.lineHeight = String(value.lineSpacing);
-  if (hasOwn(value, 'indentPt')) result.paddingLeft = `${value.indentPt}pt`;
-  if (hasOwn(value, 'firstLineIndentPt')) result.textIndent = `${value.firstLineIndentPt}pt`;
-  if (hasOwn(value, 'alignment')) result.textAlign = value.alignment;
-  if (value.keepWithNext === true) result.breakAfter = 'avoid';
+  const look = getTextLookPreset(value.textLook);
+  const resolved = { ...getTextLookBlockStyle(value.textLook), ...value };
+  const result = look ? {
+    fontFamily: look.fontFamily,
+    fontSize: `${look.fontSizePt}pt`,
+    fontWeight: look.fontWeight,
+    fontStyle: look.fontStyle
+  } : {};
+  if (hasOwn(resolved, 'spaceBeforePt')) result.marginTop = `${resolved.spaceBeforePt}pt`;
+  if (hasOwn(resolved, 'spaceAfterPt')) result.marginBottom = `${resolved.spaceAfterPt}pt`;
+  if (hasOwn(resolved, 'lineSpacing')) result.lineHeight = String(resolved.lineSpacing);
+  if (hasOwn(resolved, 'indentPt')) result.paddingLeft = `${resolved.indentPt}pt`;
+  if (hasOwn(resolved, 'firstLineIndentPt')) result.textIndent = `${resolved.firstLineIndentPt}pt`;
+  if (hasOwn(resolved, 'alignment')) result.textAlign = resolved.alignment;
+  if (resolved.keepWithNext === true) result.breakAfter = 'avoid';
   return result;
 }
 

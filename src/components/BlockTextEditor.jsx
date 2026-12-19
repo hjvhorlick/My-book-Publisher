@@ -17,6 +17,7 @@ import { normalizeBlockStyle, sanitizeLinkHref } from '../../shared/semanticSche
 import BlockStyleInspector from './BlockStyleInspector';
 import BlockPropertiesInspector, { getBlockPropertyDraft } from './BlockPropertiesInspector';
 import FormatCapabilityMatrix from './FormatCapabilityMatrix';
+import TextLookPicker from './TextLookPicker';
 import useDialogFocus from '../utils/useDialogFocus';
 
 const TEXT_COLORS = ['#1E293B', '#7C2D12', '#B45309', '#14532D', '#1D4ED8', '#6D28D9', '#9D174D', '#57534E'];
@@ -476,13 +477,19 @@ export default function BlockTextEditor({
 
           {semanticBlock && (
             <>
-              <BlockPropertiesInspector
-                block={semanticBlock}
-                value={propsDraft}
-                onChange={updateProps}
-                idPrefix={`block-props-${semanticBlock.id}`}
-              />
-              <BlockStyleInspector value={styleDraft} onChange={updateStyle} idPrefix={`block-style-${semanticBlock.id}`} />
+              <TextLookPicker value={styleDraft} onChange={updateStyle} idPrefix={`text-look-${semanticBlock.id}`} />
+              <details className="rounded-2xl border border-stone-300 bg-white dark:border-stone-600 dark:bg-stone-900/60">
+                <summary tabIndex={0} className="min-h-10 cursor-pointer touch-manipulation rounded-2xl px-3 py-2 text-xs font-extrabold text-stone-700 hover:bg-stone-50 dark:text-stone-200 dark:hover:bg-stone-800">Advanced formatting</summary>
+                <div className="space-y-3 border-t border-stone-200 p-3 dark:border-stone-700">
+                  <BlockPropertiesInspector
+                    block={semanticBlock}
+                    value={propsDraft}
+                    onChange={updateProps}
+                    idPrefix={`block-props-${semanticBlock.id}`}
+                  />
+                  <BlockStyleInspector value={styleDraft} onChange={updateStyle} idPrefix={`block-style-${semanticBlock.id}`} />
+                </div>
+              </details>
               <FormatCapabilityMatrix
                 block={{
                   ...semanticBlock,

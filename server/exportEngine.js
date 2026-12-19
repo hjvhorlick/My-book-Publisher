@@ -31,7 +31,13 @@ const {
 const PDFDocument = require('pdfkit');
 const JSZip = require('jszip');
 const { sanitizeRichHtmlServer, sanitizeSemanticHtml } = require('./db');
-const { blockStyleFromCss, isStandalonePublicationHref, sanitizeLinkHref } = require('../shared/semanticSchema.mjs');
+const {
+  blockStyleFromCss,
+  getTextLookBlockStyle,
+  getTextLookPreset,
+  isStandalonePublicationHref,
+  sanitizeLinkHref
+} = require('../shared/semanticSchema.mjs');
 const { collectCanonicalPageImages, canonicalPageHasSemanticFigures } = require('../shared/semanticFormatting.mjs');
 
 const TRIM_DIMENSIONS_INCHES = {
@@ -45,6 +51,12 @@ const TRIM_DIMENSIONS_INCHES = {
   '10x8': { width: 10, height: 8, label: '10" × 8" Landscape Monograph (254 × 203 mm)' },
   '8.5x11': { width: 8.5, height: 11, label: '8.5" × 11" Magazine / Workbook Folio (216 × 279 mm)' }
 };
+
+const PDF_FONT_FAMILIES = Object.freeze({
+  Times: { normal: 'Times-Roman', bold: 'Times-Bold', italic: 'Times-Italic', boldItalic: 'Times-BoldItalic' },
+  Helvetica: { normal: 'Helvetica', bold: 'Helvetica-Bold', italic: 'Helvetica-Oblique', boldItalic: 'Helvetica-BoldOblique' },
+  Courier: { normal: 'Courier', bold: 'Courier-Bold', italic: 'Courier-Oblique', boldItalic: 'Courier-BoldOblique' }
+});
 
 function decodeHtmlEntities(str = '') {
   return String(str)
@@ -319,6 +331,8 @@ function parseBlockStyle(attributes = '') {
   if (/(?:^|\s)class\s*=\s*(["'])[^"']*\bsemantic-drop-cap\b/i.test(source)) style.dropCap = true;
   if (/(?:^|\s)class\s*=\s*(["'])[^"']*\bsemantic-text-art\b/i.test(source)) style.textArt = true;
   if (/\bdata-keep-with-next\s*=\s*(["'])true\1/i.test(source)) style.keepWithNext = true;
+  const textLook = source.match(/\bdata-text-look\s*=\s*(["'])(.*?)\1/i)?.[2] || '';
+  if (getTextLookPreset(textLook)) style.textLook = textLook;
   return style;
 }
 
@@ -858,10 +872,12 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
   };
   const docxTextRuns = (block, defaults = {}) => (block.runs || [{ text: block.text, ...emptyInlineStyle() }]).map((run) => {
     const external = isStandalonePublicationHref(run.link);
+    const look = getTextLookPreset(block.style?.textLook);
     const textRun = new TextRun({
       text: run.text,
-      bold: Boolean(defaults.bold || run.bold),
-      italics: Boolean(defaults.italic || run.italic),
+      font: look?.docxFont || defaults.font,
+      bold: Boolean(defaults.bold || look?.fontWeight === 'bold' || run.bold),
+      italics: Boolean(defaults.italic || look?.fontStyle === 'italic' || run.italic),
       underline: run.underline ? { type: 'single' } : undefined,
       strike: Boolean(run.strike),
       subScript: Boolean(run.subscript),
@@ -869,7 +885,7 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
       color: docxColor(run.color),
       shading: run.highlight ? { type: ShadingType.CLEAR, fill: docxColor(run.highlight) } : undefined,
       style: external ? 'Hyperlink' : undefined,
-      size: defaults.size || fontSizeHalfPt
+      size: look ? Math.round(look.fontSizePt * 2) : (defaults.size || fontSizeHalfPt)
     });
     // Fragment/internal cross-references are outside this phase. Their original
     // text remains readable rather than becoming a broken external relationship.
@@ -877,24 +893,25 @@ async function generateDocxExport({ project, chapters = [], formatting = {}, met
   });
   const docxParagraphOptions = (block, defaults = {}) => {
     const style = block.style || {};
+    const resolved = { ...getTextLookBlockStyle(style.textLook), ...style };
     const spacing = {
-      before: style.spaceBeforePt !== undefined ? Math.round(style.spaceBeforePt * 20) : defaults.before,
-      after: style.spaceAfterPt !== undefined ? Math.round(style.spaceAfterPt * 20) : defaults.after,
-      line: style.lineSpacing !== undefined ? Math.round(style.lineSpacing * 240) : defaults.line
+      before: resolved.spaceBeforePt !== undefined ? Math.round(resolved.spaceBeforePt * 20) : defaults.before,
+      after: resolved.spaceAfterPt !== undefined ? Math.round(resolved.spaceAfterPt * 20) : defaults.after,
+      line: resolved.lineSpacing !== undefined ? Math.round(resolved.lineSpacing * 240) : defaults.line
     };
-    const firstLineIndent = style.firstLineIndentPt !== undefined ? Math.round(style.firstLineIndentPt * 20) : defaults.firstLine;
+    const firstLineIndent = resolved.firstLineIndentPt !== undefined ? Math.round(resolved.firstLineIndentPt * 20) : defaults.firstLine;
     const indent = {
-      left: style.indentPt !== undefined ? Math.round(style.indentPt * 20) : defaults.left,
+      left: resolved.indentPt !== undefined ? Math.round(resolved.indentPt * 20) : defaults.left,
       right: defaults.right,
       firstLine: firstLineIndent >= 0 ? firstLineIndent : undefined,
       hanging: firstLineIndent < 0 ? Math.abs(firstLineIndent) : defaults.hanging
     };
     return {
-      alignment: docxAlignment(style.alignment || block.align),
+      alignment: docxAlignment(resolved.alignment || block.align),
       spacing: Object.fromEntries(Object.entries(spacing).filter(([, value]) => value !== undefined)),
       indent: Object.fromEntries(Object.entries(indent).filter(([, value]) => value !== undefined)),
-      keepNext: style.keepWithNext === undefined ? undefined : Boolean(style.keepWithNext),
-      ...(style.dropCap === true ? {
+      keepNext: resolved.keepWithNext === undefined ? undefined : Boolean(resolved.keepWithNext),
+      ...(resolved.dropCap === true ? {
         frame: {
           type: 'alignment',
           alignment: { x: HorizontalPositionAlign.LEFT, y: VerticalPositionAlign.TOP },
@@ -1163,30 +1180,33 @@ async function generatePdfExport({ project, chapters = [], formatting = {}, meta
 
       const renderPdfTextBlock = (block, defaults = {}, prefix = '') => {
         const style = block.style || {};
-        const blockFontSize = defaults.fontSize || fontSize;
-        if (style.spaceBeforePt) {
-          if (doc.y + style.spaceBeforePt > pageHeightPt - margins.bottom) doc.addPage();
-          else doc.y += style.spaceBeforePt;
+        const look = getTextLookPreset(style.textLook);
+        const resolved = { ...getTextLookBlockStyle(style.textLook), ...style };
+        const blockFontSize = look?.fontSizePt || defaults.fontSize || fontSize;
+        if (resolved.spaceBeforePt) {
+          if (doc.y + resolved.spaceBeforePt > pageHeightPt - margins.bottom) doc.addPage();
+          else doc.y += resolved.spaceBeforePt;
         }
-        doc.x = margins.left + (Number(style.indentPt) || 0);
+        doc.x = margins.left + (Number(resolved.indentPt) || 0);
         const sourceRuns = block.runs?.length ? block.runs : [{ text: block.text || '', ...emptyInlineStyle() }];
         const runs = prefix ? [{ text: prefix, ...emptyInlineStyle() }, ...sourceRuns] : sourceRuns;
         runs.forEach((run, index) => {
-          const bold = Boolean(defaults.bold || run.bold);
-          const italic = Boolean(defaults.italic || run.italic);
-          const fontName = bold && italic ? 'Times-BoldItalic' : bold ? 'Times-Bold' : italic ? 'Times-Italic' : 'Times-Roman';
+          const bold = Boolean(defaults.bold || look?.fontWeight === 'bold' || run.bold);
+          const italic = Boolean(defaults.italic || look?.fontStyle === 'italic' || run.italic);
+          const fontKey = bold && italic ? 'boldItalic' : bold ? 'bold' : italic ? 'italic' : 'normal';
+          const fontName = PDF_FONT_FAMILIES[look?.pdfFamily || 'Times']?.[fontKey] || PDF_FONT_FAMILIES.Times[fontKey];
           doc.font(fontName).fontSize(blockFontSize).fillColor(run.color || tplPageText);
           const external = isStandalonePublicationHref(run.link);
           const options = {
-            lineGap: style.lineSpacing !== undefined ? Math.max(0, (style.lineSpacing - 1) * blockFontSize) : lineGap,
+            lineGap: resolved.lineSpacing !== undefined ? Math.max(0, (resolved.lineSpacing - 1) * blockFontSize) : lineGap,
             continued: index < runs.length - 1,
             underline: Boolean(run.underline || external),
             strike: Boolean(run.strike),
             link: external ? run.link : undefined
           };
           if (index === 0) {
-            options.align = style.alignment || block.align || defaults.align || 'left';
-            const indentation = style.firstLineIndentPt !== undefined ? style.firstLineIndentPt : defaults.indent;
+            options.align = resolved.alignment || block.align || defaults.align || 'left';
+            const indentation = resolved.firstLineIndentPt !== undefined ? resolved.firstLineIndentPt : defaults.indent;
             if (indentation) options.indent = indentation;
           }
           // PDFKit has no verified rise/highlight text option in this version.
@@ -1194,7 +1214,7 @@ async function generatePdfExport({ project, chapters = [], formatting = {}, meta
           doc.text(run.text, options);
         });
         doc.x = margins.left;
-        if (style.spaceAfterPt) doc.y += style.spaceAfterPt;
+        if (resolved.spaceAfterPt) doc.y += resolved.spaceAfterPt;
         doc.fillColor(tplPageText);
       };
 
