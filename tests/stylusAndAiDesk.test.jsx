@@ -9,13 +9,10 @@ import { getTextSlotRule } from '../src/data/slotRules.js';
 const require = createRequire(import.meta.url);
 const {
   isPlaceholderKey,
-  generateWithProvider,
-  recognizeHandwritingWithProvider
+  generateWithProvider
 } = require('../server/aiProviders.js');
 
-const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-
-describe('stylus handwriting recognition and ChatGPT writing desk', () => {
+describe('local stylus handwriting and AI writing desk', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -28,63 +25,6 @@ describe('stylus handwriting recognition and ChatGPT writing desk', () => {
     expect(isPlaceholderKey('has space inside key')).toBe(true);
     expect(isPlaceholderKey('sk-proj-abc123def456ghi789')).toBe(false);
     expect(isPlaceholderKey('AIzaSyFakeValidLookingKey1234567890')).toBe(false);
-  });
-
-  it('recognizes handwriting via OpenAI (ChatGPT) Responses API input_image', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
-        output_text: 'Morning sunlight across the harbor.',
-        usage: { input_tokens: 40, output_tokens: 8, total_tokens: 48 }
-      })
-    });
-
-    const result = await recognizeHandwritingWithProvider({
-      providerId: 'openai',
-      apiKey: 'sk-proj-test-key-1234567890',
-      model: 'gpt-6.1-terra',
-      imageDataUrl: TINY_PNG,
-      existingContext: 'Chapter one opens with'
-    });
-
-    expect(result.text).toBe('Morning sunlight across the harbor.');
-    expect(result.model).toBe('gpt-6.1-terra');
-    const [url, options] = fetchSpy.mock.calls[0];
-    expect(url).toBe('https://api.openai.com/v1/responses');
-    const body = JSON.parse(options.body);
-    expect(body.reasoning).toEqual({ effort: 'none' });
-    const content = body.input[0].content;
-    expect(content[1].type).toBe('input_image');
-    expect(content[1].image_url).toBe(TINY_PNG);
-  });
-
-  it('recognizes handwriting via Google Gemini Vision inline_data and rejects Groq', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
-        candidates: [{ content: { parts: [{ text: 'quiet harbor' }] } }],
-        usageMetadata: { promptTokenCount: 30, candidatesTokenCount: 3, totalTokenCount: 33 }
-      })
-    });
-
-    const result = await recognizeHandwritingWithProvider({
-      providerId: 'gemini',
-      apiKey: 'AIzaSyTestKey1234567890abcdef',
-      model: 'gemini-3.8-flash',
-      imageDataUrl: TINY_PNG
-    });
-    expect(result.text).toBe('quiet harbor');
-    const body = JSON.parse(fetchSpy.mock.calls[0][1].body);
-    expect(body.contents[0].parts[1].inline_data.mime_type).toBe('image/png');
-
-    await expect(
-      recognizeHandwritingWithProvider({
-        providerId: 'groq',
-        apiKey: 'gsk_test_key_1234567890',
-        model: 'openai/gpt-oss-20b',
-        imageDataUrl: TINY_PNG
-      })
-    ).rejects.toThrow(/does not support vision handwriting recognition/i);
   });
 
   it('fails over to the next Gemini model when the first model times out', async () => {
@@ -167,11 +107,15 @@ describe('stylus handwriting recognition and ChatGPT writing desk', () => {
     expect(markup).toContain('Ask ChatGPT or AI');
 
     const padMarkup = renderToStaticMarkup(
-      <StylusHandwritingPad open aiConfigured provider="openai" onInsertText={() => {}} />
+      <StylusHandwritingPad open onInsertText={() => {}} />
     );
     expect(padMarkup).toContain('Stylus Live Write-to-Text');
+    expect(padMarkup).toContain('On-device · no upload');
     expect(padMarkup).toContain('Auto-type into section');
+    expect(padMarkup).toContain('review is the default');
     expect(padMarkup).toContain('Pen only (palm reject)');
     expect(padMarkup).toContain('Convert now');
+    expect(padMarkup).not.toContain('Connect OpenAI');
+    expect(padMarkup).not.toContain('open API settings');
   });
 });

@@ -7,7 +7,6 @@ const {
   isPlaceholderKey,
   listModelsWithProvider,
   generateWithProvider,
-  recognizeHandwritingWithProvider,
   trimToWordLimit,
   countWords
 } = require('../aiProviders');
@@ -47,7 +46,6 @@ function formatProviderSettings(userId) {
     return {
       id: provider.id,
       name: provider.name,
-      supportsVision: Boolean(provider.supportsVision || provider.id === 'gemini'),
       description: provider.id === 'gemini' && envAvailable
         ? 'Environment key detected. It is selected only when no account provider is configured; availability and cost are not verified.'
         : provider.description,
@@ -216,10 +214,9 @@ router.post('/providers/:providerId/test', requireAuth, async (req, res) => {
   }
 });
 
-function buildCandidateProviderRows(userId, { preferredProvider = 'auto', visionOnly = false } = {}) {
+function buildCandidateProviderRows(userId, { preferredProvider = 'auto' } = {}) {
   let rows = getProviderRows(userId)
-    .filter((row) => Boolean(row.encrypted_api_key) && Boolean(PROVIDERS[row.provider]))
-    .filter((row) => !visionOnly || row.provider === 'openai' || row.provider === 'gemini');
+    .filter((row) => Boolean(row.encrypted_api_key) && Boolean(PROVIDERS[row.provider]));
 
   const envGeminiKey = process.env.GEMINI_API_KEY || '';
   if (!isPlaceholderKey(envGeminiKey) && !rows.some((row) => row.provider === 'gemini')) {
@@ -235,11 +232,6 @@ function buildCandidateProviderRows(userId, { preferredProvider = 'auto', vision
   if (preferredProvider && preferredProvider !== 'auto' && PROVIDERS[preferredProvider]) {
     // An explicit choice is authoritative; never send the request to another AI.
     rows = rows.filter((row) => row.provider === preferredProvider);
-  } else if (visionOnly) {
-    rows = [
-      ...rows.filter((row) => row.provider === 'openai'),
-      ...rows.filter((row) => row.provider !== 'openai')
-    ];
   }
   return rows;
 }
@@ -357,63 +349,6 @@ router.post('/generate', requireAuth, async (req, res) => {
         : `AI generation failed${errorDetails ? ` with ${errorDetails}` : '.'}`,
     triedProviders: providerErrors.map(({ provider }) => provider),
     providerErrors
-  });
-});
-
-const HANDWRITING_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/;
-const MAX_HANDWRITING_IMAGE_LENGTH = 2_800_000;
-
-router.post('/recognize-handwriting', requireAuth, async (req, res) => {
-  const imageDataUrl = String(req.body?.imageDataUrl || '').trim();
-  if (!imageDataUrl || imageDataUrl.length > MAX_HANDWRITING_IMAGE_LENGTH || !HANDWRITING_DATA_URL_RE.test(imageDataUrl)) {
-    return res.status(400).json({ error: 'Provide a valid PNG, JPEG, or WebP handwriting image under 2 MB.' });
-  }
-  const preferredProvider = String(req.body?.provider || 'auto').trim().toLowerCase();
-  const existingContext = String(req.body?.existingContext || '').slice(0, 240);
-  const language = String(req.body?.language || '').slice(0, 40);
-
-  const configuredRows = buildCandidateProviderRows(req.user.id, { preferredProvider, visionOnly: true });
-  if (configuredRows.length === 0) {
-    return res.status(409).json({
-      error: 'Connect OpenAI (ChatGPT) or Google Gemini in API settings to convert handwriting into text.'
-    });
-  }
-
-  const providerErrors = [];
-  for (const row of configuredRows) {
-    const provider = PROVIDERS[row.provider];
-    try {
-      const key = resolveProviderKey(row, provider.id);
-      if (isPlaceholderKey(key)) {
-        throw new Error(`${provider.name} API key is missing or still a placeholder.`);
-      }
-      const result = await recognizeHandwritingWithProvider({
-        providerId: provider.id,
-        apiKey: key,
-        model: row.model,
-        imageDataUrl,
-        existingContext,
-        language
-      });
-      const usage = result.usage || { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
-      recordProviderSuccess(req.user.id, provider.id, usage);
-      return res.json({
-        text: result.text || '',
-        provider: provider.id,
-        providerName: provider.name,
-        model: result.model,
-        usage
-      });
-    } catch (error) {
-      recordProviderError(req.user.id, provider.id, error);
-      providerErrors.push({ provider: provider.name, message: error.message });
-    }
-  }
-
-  const finalError = providerErrors[providerErrors.length - 1];
-  return res.status(502).json({
-    error: `Handwriting recognition failed${finalError ? ` with ${finalError.provider}: ${finalError.message}` : '.'}`,
-    triedProviders: providerErrors.map(({ provider }) => provider)
   });
 });
 

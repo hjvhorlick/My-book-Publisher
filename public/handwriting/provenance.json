@@ -1,0 +1,232 @@
+{
+  "schemaVersion": 1,
+  "generatedBy": "scripts/prepare-handwriting-assets.mjs",
+  "runtime": "ONNX Runtime Web WASM, single thread; no network fallback",
+  "licenseNotice": "licenses/HANDWRITING-PROVENANCE.md",
+  "reviewBoundary": "Provenance records are not legal clearance for commercial redistribution or training-data terms.",
+  "packages": {
+    "sdk": {
+      "version": "0.4.2",
+      "workerSha256": "477db3f009c118823a5f9ebe15f1e96c1c464165715ba28a9884290f61addf52",
+      "sourceMapSha256": "9a04c3cb01c1558983a9ff03cd5ebc3bd3a81e271b2b394c388e097610a62d33"
+    },
+    "models": {
+      "version": "0.3.4",
+      "bundleId": "ppocrv6-small-native-20260719.1"
+    },
+    "ort": {
+      "version": "1.24.3"
+    }
+  },
+  "officialModels": {
+    "detection": {
+      "repository": "PaddlePaddle/PP-OCRv6_small_det_onnx",
+      "revision": "28fe5895c24fd108c19eb3e8479f4ab385fbfc62",
+      "license": "Apache-2.0"
+    },
+    "recognition": {
+      "repository": "PaddlePaddle/PP-OCRv6_small_rec_onnx",
+      "revision": "b8f84f0b80c529de40b4fbb3544b84fa7233a513",
+      "license": "Apache-2.0"
+    }
+  },
+  "files": {
+    "sdkWorker": {
+      "sha256": "477db3f009c118823a5f9ebe15f1e96c1c464165715ba28a9884290f61addf52",
+      "bytes": 11341486,
+      "embeddedOrt": "1.24.3"
+    },
+    "detOnnx": {
+      "sha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e",
+      "bytes": 9880512,
+      "source": "PaddlePaddle/PP-OCRv6_small_det_onnx@28fe5895c24fd108c19eb3e8479f4ab385fbfc62"
+    },
+    "detYaml": {
+      "sha256": "193f435274bf9f0b5f71a929bbfbcf148282df7e633b34e7c373e8f44741b516",
+      "bytes": 885,
+      "source": "PaddlePaddle/PP-OCRv6_small_det_onnx@28fe5895c24fd108c19eb3e8479f4ab385fbfc62",
+      "gitBlob": "9ce7e05c2621f968d47d4011c04c30cbd91be173"
+    },
+    "recOnnx": {
+      "sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+      "bytes": 21159378,
+      "source": "PaddlePaddle/PP-OCRv6_small_rec_onnx@b8f84f0b80c529de40b4fbb3544b84fa7233a513"
+    },
+    "recYaml": {
+      "sha256": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1",
+      "bytes": 150579,
+      "source": "PaddlePaddle/PP-OCRv6_small_rec_onnx@b8f84f0b80c529de40b4fbb3544b84fa7233a513",
+      "gitBlob": "f1887595d177511e6af56fabd0baa25756d33bd8"
+    },
+    "ortMjs": {
+      "sha256": "5687566b1bc1c8cf628d76c2ddb16b2a3b81a7997273d4666564880495088e57",
+      "bytes": 24274
+    },
+    "ortWasm": {
+      "sha256": "be0e129949062ad50290ef94683fac8be5bb6156f709e030b7a5f1661a2f6c17",
+      "bytes": 12361745
+    },
+    "publicWorker": {
+      "sha256": "0a4f705ef518d1af896260f81b42e25513656e136ed291c25af3f36a35685187",
+      "bytes": 11342147
+    },
+    "detTar": {
+      "sha256": "73af21f1e4afcc098a60a18f0de8be3e40e5ec237e0e481128aa013cf8c99bc8",
+      "bytes": 9891840
+    },
+    "recTar": {
+      "sha256": "77351c6d8f98e763a255ef8354cb7570618a3feeab80eab511480cfd477d7740",
+      "bytes": 21319680
+    }
+  },
+  "embeddedDependencies": [
+    {
+      "name": "@techstark/opencv-js",
+      "version": "4.10.0-release.1",
+      "installedVersion": "4.10.0-release.1",
+      "license": "Apache-2.0",
+      "embeddedSha256": "19b46167b59efbef9cc3836264b0b657110833e4b1df84282004b8b3141c048d",
+      "matchesInstalledPackage": true,
+      "notice": "OpenCV-Apache-2.0.txt"
+    },
+    {
+      "name": "clipper-lib",
+      "version": "6.4.2",
+      "sourceVersion": "6.4.2.2",
+      "installedVersion": "6.4.2",
+      "license": "BSL-1.0",
+      "embeddedSha256": "a650c6946682edc1a64016f6553eeb5c32ce45eb7ca0ad5d8221961af011d97c",
+      "matchesInstalledPackage": true,
+      "notice": "clipper-BSL-1.0.txt + clipper-SOURCE-NOTICE.txt + jsbn-Tom-Wu-LICENSE.txt"
+    },
+    {
+      "name": "js-yaml",
+      "version": "4.1.1",
+      "installedVersion": "4.3.3",
+      "license": "MIT",
+      "embeddedSha256": "efbc45850bf15f0c8ee3434983f512be656002d7507dc292c7ade4449b5d57fa",
+      "matchesInstalledPackage": false,
+      "notice": "js-yaml-MIT.txt (from the npm 4.1.1 package, not the separately installed app copy)"
+    },
+    {
+      "name": "onnxruntime-web",
+      "version": "1.24.3",
+      "installedVersion": "1.24.3",
+      "license": "MIT",
+      "embeddedSha256": "647b039fd94e4fd5fc686ec30f637fdf99e164a512a98a84905e12bb54511d86",
+      "matchesInstalledPackage": true,
+      "notice": "onnxruntime-MIT.txt + locked transitive dependency notices"
+    }
+  ],
+  "licenses": [
+    {
+      "file": "licenses/PaddleOCR-Apache-2.0.txt",
+      "source": "node_modules/@arcships/light-ocr-model-ppocrv6-small/bundle/LICENSES/PaddleOCR-Apache-2.0.txt",
+      "sha256": "3840c5c0c61c294264d2dd77b8777be6ddd90121ef4e0e64abcd22edea581d6e",
+      "bytes": 11376
+    },
+    {
+      "file": "licenses/PP-OCRv6-MODEL-NOTICE.md",
+      "source": "node_modules/@arcships/light-ocr-model-ppocrv6-small/bundle/LICENSES/MODEL-NOTICE.md",
+      "sha256": "381c555aebec730789e4f7a60583024ba7d7c026a5a223ac938c91767e4e91ff",
+      "bytes": 312
+    },
+    {
+      "file": "licenses/Arcships-NOTICE.txt",
+      "source": "node_modules/@arcships/light-ocr-model-ppocrv6-small/NOTICE",
+      "sha256": "24cb7b29285527efc05b8b85c3086fa589e06078dc3ad0075fb51546aa85f547",
+      "bytes": 258
+    },
+    {
+      "file": "licenses/Arcships-Apache-2.0.txt",
+      "source": "node_modules/@arcships/light-ocr-model-ppocrv6-small/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "bytes": 11358
+    },
+    {
+      "file": "licenses/PaddleOCR-SDK-Apache-2.0.txt",
+      "source": "licenses/PaddleOCR-SDK-Apache-2.0.txt",
+      "sha256": "3840c5c0c61c294264d2dd77b8777be6ddd90121ef4e0e64abcd22edea581d6e",
+      "bytes": 11376
+    },
+    {
+      "file": "licenses/HANDWRITING-PROVENANCE.md",
+      "source": "licenses/HANDWRITING-PROVENANCE.md",
+      "sha256": "d775e31de8a07d7581f16ddc962a159d238c1017870885d9100ecfb8fda52ce1",
+      "bytes": 5601
+    },
+    {
+      "file": "licenses/OpenCV-Apache-2.0.txt",
+      "source": "node_modules/@techstark/opencv-js/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "bytes": 11357
+    },
+    {
+      "file": "licenses/js-yaml-MIT.txt",
+      "source": "node_modules/js-yaml/LICENSE",
+      "sha256": "a07bc24468b9654ce76a547d47a2db282d07733b715db4c73a98bd63961f9550",
+      "bytes": 1084
+    },
+    {
+      "file": "licenses/flatbuffers-Apache-2.0.txt",
+      "source": "node_modules/flatbuffers/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "bytes": 11358
+    },
+    {
+      "file": "licenses/long-Apache-2.0.txt",
+      "source": "node_modules/long/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "bytes": 11358
+    },
+    {
+      "file": "licenses/platform-MIT.txt",
+      "source": "node_modules/platform/LICENSE",
+      "sha256": "4a161ebed4f1ef933e16ccfa00d86c718703f5d015a9987ea7ce1bb72a43cd22",
+      "bytes": 1095
+    },
+    {
+      "file": "licenses/protobufjs-BSD-3-Clause.txt",
+      "source": "node_modules/protobufjs/LICENSE",
+      "sha256": "49d6a1c9a623784c61c6cb70f773f3457faceb1914a13c8560a9823b7631950c",
+      "bytes": 1937
+    },
+    {
+      "file": "licenses/onnxruntime-MIT.txt",
+      "source": "licenses/onnxruntime-MIT.txt",
+      "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+      "bytes": 1073
+    },
+    {
+      "file": "licenses/onnxruntime-common-MIT.txt",
+      "source": "licenses/onnxruntime-common-MIT.txt",
+      "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+      "bytes": 1073
+    },
+    {
+      "file": "licenses/guid-typescript-ISC.txt",
+      "source": "licenses/guid-typescript-ISC.txt",
+      "sha256": "abfe22fb7ba46a70531e636e9beed3a6282b8be69018500c4483f2069b0a2f06",
+      "bytes": 952
+    },
+    {
+      "file": "licenses/clipper-BSL-1.0.txt",
+      "source": "licenses/clipper-BSL-1.0.txt",
+      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
+      "bytes": 1338
+    },
+    {
+      "file": "licenses/clipper-SOURCE-NOTICE.txt",
+      "source": "licenses/clipper-SOURCE-NOTICE.txt",
+      "sha256": "b14a9dc0bbfde574e3ff154df0962c49add29eabc552ef801414cb55f0629393",
+      "bytes": 5538
+    },
+    {
+      "file": "licenses/jsbn-Tom-Wu-LICENSE.txt",
+      "source": "licenses/jsbn-Tom-Wu-LICENSE.txt",
+      "sha256": "e0e396530fd1624126e9a7e0df94811e4062e03baeccb07bc33c934b0fd93a85",
+      "bytes": 1544
+    }
+  ],
+  "runtimeAssetBytes": 54939686
+}

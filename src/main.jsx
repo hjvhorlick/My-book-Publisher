@@ -8,3 +8,13 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     <App />
   </React.StrictMode>
 );
+
+// Development deliberately has no service worker, avoiding stale Vite modules.
+// Production precaches the app shell and same-origin OCR pack after the first load.
+if (import.meta.env.PROD && 'serviceWorker' in navigator && window.isSecureContext) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, {
+      scope: import.meta.env.BASE_URL
+    }).catch((error) => console.error('Offline pack registration failed:', error));
+  }, { once: true });
+}
