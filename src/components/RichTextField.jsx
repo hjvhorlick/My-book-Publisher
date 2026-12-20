@@ -138,7 +138,11 @@ export default function RichTextField({
   }
 
   return (
-    <div className="group/block relative min-w-0">
+    <div
+      className="group/block relative min-w-0"
+      data-page-text-block={fieldLabel}
+      data-block-empty={isEmpty ? 'true' : 'false'}
+    >
       <div
         role="button"
         tabIndex={0}

@@ -50,43 +50,30 @@ describe('Phase 3 registry property controls', () => {
     expect(container.innerHTML).toBe('');
   });
 
-  it('saves changed props and styles together through the existing editor callback', () => {
+  it('keeps BlockTextEditor free of the More formatting section while preserving property word counts', () => {
     const onDone = vi.fn();
     const semanticBlock = {
       id: 'callout-1', type: 'callout',
-      props: { value: 'One two', title: 'Old', tone: 'note', futureProp: { retained: true } },
+      props: { value: 'One two', title: 'Saved title', tone: 'warning' },
       style: { spaceAfterPt: 6 }, children: []
     };
-    render(<BlockTextEditor open plainText value="One two" rule={rule} fieldLabel="Margin note" semanticBlock={semanticBlock} onDone={onDone} onCancel={() => {}} />);
-    fireEvent.change(screen.getByLabelText('Callout heading'), { target: { value: 'New title' } });
-    fireEvent.change(screen.getByLabelText('Callout tone'), { target: { value: 'tip' } });
-    fireEvent.change(screen.getByLabelText(/Space after/), { target: { value: '12' } });
+    const { unmount } = render(<BlockTextEditor open plainText value="One two" rule={rule} fieldLabel="Margin note" semanticBlock={semanticBlock} onDone={onDone} onCancel={() => {}} />);
+    expect(screen.queryByText('More formatting')).toBeNull();
+    expect(screen.queryByLabelText('Callout heading')).toBeNull();
+    expect(screen.queryByLabelText(/Space after/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Done — put on page' }));
-    expect(onDone).toHaveBeenCalledWith('One two', {
-      props: { title: 'New title', tone: 'tip' },
-      style: { spaceAfterPt: 12 }
-    });
-  });
-
-  it('cancels without saving and trims text when visible properties consume the word budget', () => {
-    const onDone = vi.fn();
-    const onCancel = vi.fn();
-    const semanticBlock = { id: 'quote-1', type: 'quote', props: { attribution: '' }, style: {}, children: [] };
-    const { unmount } = render(<BlockTextEditor open plainText value="One two" rule={rule} semanticBlock={semanticBlock} onDone={onDone} onCancel={onCancel} />);
-    fireEvent.change(screen.getByLabelText('Quote attribution'), { target: { value: 'Unsaved name' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(onCancel).toHaveBeenCalledOnce();
-    expect(onDone).not.toHaveBeenCalled();
+    expect(onDone).toHaveBeenCalledWith('One two', undefined);
     unmount();
 
-    render(<BlockTextEditor open plainText value="One two" rule={{ ...rule, maxWords: 3 }} semanticBlock={semanticBlock} onDone={onDone} onCancel={onCancel} />);
-    fireEvent.change(screen.getByLabelText('Quote attribution'), { target: { value: 'Three four' } });
+    const quoteBlock = { id: 'quote-1', type: 'quote', props: { attribution: 'Three four' }, style: {}, children: [] };
+    render(<BlockTextEditor open plainText value="One two" rule={{ ...rule, maxWords: 3 }} semanticBlock={quoteBlock} onDone={onDone} onCancel={() => {}} />);
+    fireEvent.change(screen.getByLabelText('Page text text'), { target: { value: 'One two extra' } });
     const done = screen.getByRole('button', { name: 'Done — put on page' });
     expect(done.disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Trim to fit' }));
     expect(done.disabled).toBe(false);
     fireEvent.click(done);
-    expect(onDone).toHaveBeenCalledWith('One', { props: { attribution: 'Three four' } });
+    expect(onDone).toHaveBeenLastCalledWith('One', undefined);
   });
 
   it('renders escaped attribution, callout titles, and tone classes in active previews', () => {

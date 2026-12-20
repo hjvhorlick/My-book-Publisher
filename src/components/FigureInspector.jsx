@@ -8,7 +8,6 @@ import {
 } from '../../shared/semanticSchema.mjs';
 import { figureFromAsset } from '../utils/figureMetadata';
 import useDialogFocus from '../utils/useDialogFocus';
-import FormatCapabilityMatrix from './FormatCapabilityMatrix';
 
 const inputClass = 'mt-1 min-h-10 w-full rounded-lg border border-stone-300 bg-white px-3 text-sm font-normal text-stone-900 outline-none focus:border-amber-700 focus:ring-2 focus:ring-amber-200 dark:border-stone-600 dark:bg-stone-800 dark:text-stone-100';
 const labelClass = 'text-xs font-bold text-stone-700 dark:text-stone-200';
@@ -63,11 +62,6 @@ export default function FigureInspector({
     onSave?.(normalizeFigure(draft));
   };
 
-  const capabilityBlock = {
-    ...(semanticBlock || { id: 'figure-draft', children: [] }),
-    type: 'figure',
-    props: { ...(semanticBlock?.props || {}), ...draft, value: draft }
-  };
   const crop = draft.crop;
   const dialog = (
     <div className="fixed inset-0 z-[82] flex items-center justify-center p-3 sm:p-6" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel?.(); }}>
@@ -149,8 +143,6 @@ export default function FigureInspector({
               <textarea aria-label="Figure rights note" rows={2} value={draft.rights.note} onChange={(event) => updateRights('note', event.target.value)} placeholder="Permission, stock-license review, or attribution instructions…" className={`${inputClass} resize-y`} />
             </label>
           </fieldset>
-
-          <FormatCapabilityMatrix block={capabilityBlock} title="Figure export compatibility" />
         </div>
         <footer className="flex justify-end gap-2 border-t border-stone-200 px-5 py-3 dark:border-stone-700">
           <button type="button" onClick={onCancel} className="min-h-10 rounded-xl px-4 text-xs font-bold text-stone-600 dark:text-stone-300">Cancel</button>

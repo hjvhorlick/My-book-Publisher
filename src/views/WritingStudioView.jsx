@@ -14,6 +14,7 @@ import {
 } from '../data/visualTemplatesCatalog';
 import ExactTemplatePageRenderer from '../components/ExactTemplatePageRenderer';
 import BookAppearanceControls from '../components/BookAppearanceControls';
+import WrittenStylePicker from '../components/WrittenStylePicker';
 import IntroductionPageEditor from '../components/IntroductionPageEditor';
 import CoverEditor from '../components/CoverEditor';
 import PagePreviewModal from '../components/PagePreviewModal';
@@ -28,6 +29,7 @@ import {
   getChapterPages
 } from '../utils/chapterPages';
 import { ChapterSaveCoordinator } from '../utils/saveCoordinator';
+import { getBlockFormatCapabilities } from '../../shared/semanticFormatting.mjs';
 import {
   clearLocalDraftBackup,
   getLocalDraftBackup,
@@ -84,6 +86,8 @@ export default function WritingStudioView({
   const [pagePreview, setPagePreview] = useState(null);
   const activePageSaveRef = useRef(null);
   const activePagePreviewRef = useRef(null);
+  const pageContainerRef = useRef(null);
+  const [pageBlockStatus, setPageBlockStatus] = useState({ total: 0, filled: 0, emptyLabels: [] });
   const coordinatorRef = useRef(null);
   const onSaveChapterRef = useRef(onSaveChapter);
   const activeChapterRef = useRef(activeChapter);
@@ -236,6 +240,38 @@ export default function WritingStudioView({
     onRegisterPageFlush(() => flushActiveSection());
     return () => onRegisterPageFlush(null);
   }, [onRegisterPageFlush, flushActiveSection]);
+
+  useEffect(() => {
+    if (studioSection !== 'pages') return undefined;
+    const node = pageContainerRef.current;
+    if (!node) return undefined;
+    const measure = () => {
+      const blocks = Array.from(node.querySelectorAll('[data-page-text-block]'));
+      if (blocks.length === 0) {
+        setPageBlockStatus({ total: 0, filled: 0, emptyLabels: [] });
+        return;
+      }
+      const emptyLabels = blocks
+        .filter((el) => el.getAttribute('data-block-empty') === 'true')
+        .map((el) => el.getAttribute('data-page-text-block') || 'Text block');
+      const next = {
+        total: blocks.length,
+        filled: blocks.length - emptyLabels.length,
+        emptyLabels
+      };
+      setPageBlockStatus((prev) =>
+        prev.total === next.total
+          && prev.filled === next.filled
+          && prev.emptyLabels.join('|') === next.emptyLabels.join('|')
+          ? prev
+          : next
+      );
+    };
+    measure();
+    const observer = typeof MutationObserver !== 'undefined' ? new MutationObserver(measure) : null;
+    observer?.observe(node, { subtree: true, attributes: true, childList: true, attributeFilter: ['data-block-empty'] });
+    return () => observer?.disconnect();
+  }, [studioSection, activeChapter?.id, safePageIndex, activePageChapter]);
 
   const handleSectionChange = async (nextSection) => {
     if (nextSection === studioSectionRef.current) return;
@@ -495,6 +531,15 @@ export default function WritingStudioView({
         </section>
       )}
 
+      <WrittenStylePicker
+        project={project}
+        categoryId={activeCategory.id}
+        visualTemplate={visualTpl}
+        onUpdateProject={onUpdateProject}
+        onBeforeChange={() => flushActiveSection()}
+        notify={notify}
+      />
+
       <BookAppearanceControls
         project={project}
         categoryId={activeCategory.id}
@@ -567,25 +612,27 @@ export default function WritingStudioView({
         <div className="space-y-4">
           {activeChapter && activePageChapter ? (
             <>
-              <ExactTemplatePageRenderer
-                key={`${activeChapter.id}:${safePageIndex}:${activePageChapter.structuredData?.pageStructure ?? 'legacy'}`}
-                project={project}
-                chapter={activePageChapter}
-                chapterIndex={activeIdx >= 0 ? activeIdx : 0}
-                totalChapters={chapters.length}
-                pageIndex={safePageIndex}
-                totalPages={activePages.length}
-                chapterSummaries={chapters.map((item) => ({ title: item.title, synopsis: item.synopsis, guidance: item.guidance }))}
-                assets={assets}
-                editable={true}
-                aiConfigured={aiConfigured}
-                onSaveChapter={trackedSaveCurrentPage}
-                onRegisterSave={registerActivePageSave}
-                onRegisterPreview={registerActivePagePreview}
-                onDraftChange={markActivePageDirty}
-                onAssetsChanged={onAssetsChanged}
-                onOpenAiSettings={onOpenAiSettings}
-              />
+              <div ref={pageContainerRef}>
+                <ExactTemplatePageRenderer
+                  key={`${activeChapter.id}:${safePageIndex}:${activePageChapter.structuredData?.pageStructure ?? 'legacy'}`}
+                  project={project}
+                  chapter={activePageChapter}
+                  chapterIndex={activeIdx >= 0 ? activeIdx : 0}
+                  totalChapters={chapters.length}
+                  pageIndex={safePageIndex}
+                  totalPages={activePages.length}
+                  chapterSummaries={chapters.map((item) => ({ title: item.title, synopsis: item.synopsis, guidance: item.guidance }))}
+                  assets={assets}
+                  editable={true}
+                  aiConfigured={aiConfigured}
+                  onSaveChapter={trackedSaveCurrentPage}
+                  onRegisterSave={registerActivePageSave}
+                  onRegisterPreview={registerActivePagePreview}
+                  onDraftChange={markActivePageDirty}
+                  onAssetsChanged={onAssetsChanged}
+                  onOpenAiSettings={onOpenAiSettings}
+                />
+              </div>
 
               <section className="rounded-2xl p-4 sm:p-5 space-y-4" style={BLOCK_STYLE}>
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -654,9 +701,22 @@ export default function WritingStudioView({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-3" style={{ borderTop: '1px solid rgba(229, 184, 75, 0.35)' }}>
-                  <span className="text-[11px]" style={{ color: '#F3D78B' }}>
-                    Page changes save as you work. The chapter title on page one supplies the Index entry. Tap Preview Page to see the finished page before you save.
-                  </span>
+                  <div className="space-y-1">
+                    {pageBlockStatus.total > 0 && (
+                      <div
+                        className="text-[11px] font-bold"
+                        style={{ color: pageBlockStatus.emptyLabels.length === 0 ? '#6EE7B7' : '#FCD34D' }}
+                        aria-live="polite"
+                      >
+                        {pageBlockStatus.emptyLabels.length === 0
+                          ? `Page ready · All ${pageBlockStatus.total} text blocks filled`
+                          : `Fill every block before this page is done (${pageBlockStatus.filled}/${pageBlockStatus.total}): ${pageBlockStatus.emptyLabels.join(', ')}`}
+                      </div>
+                    )}
+                    <span className="block text-[11px]" style={{ color: '#F3D78B' }}>
+                      Page changes save as you work. The chapter title on page one supplies the Index entry.
+                    </span>
+                  </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
@@ -682,6 +742,39 @@ export default function WritingStudioView({
                     </button>
                   </div>
                 </div>
+                {(() => {
+                  const canonicalPages = activeChapter?.canonicalData?.pages || [];
+                  const chapterBlocks = canonicalPages.flatMap((page) => Array.isArray(page?.blocks) ? page.blocks : []);
+                  if (chapterBlocks.length === 0) return null;
+                  const notesByFormat = new Map();
+                  for (const block of chapterBlocks) {
+                    const caps = getBlockFormatCapabilities(block, block?.props?.html || block?.props?.value || '');
+                    for (const item of caps) {
+                      if (item.status === 'supported') continue;
+                      const key = `${item.format}:${item.status}:${item.message}`;
+                      if (!notesByFormat.has(key)) notesByFormat.set(key, item);
+                    }
+                  }
+                  const warnings = [...notesByFormat.values()];
+                  return (
+                    <details className="rounded-xl border border-amber-300/30 bg-[#061128]/70 px-3 py-2 text-[11px]" style={{ color: '#F3D78B' }}>
+                      <summary className="cursor-pointer font-bold" style={{ color: '#FDE08D' }}>
+                        Chapter export compatibility · {warnings.length === 0 ? 'All ready for DOCX, PDF & EPUB' : `${warnings.length} review note${warnings.length === 1 ? '' : 's'}`}
+                      </summary>
+                      {warnings.length === 0 ? (
+                        <p className="mt-2 leading-relaxed">All blocks in this chapter export cleanly to DOCX, PDF, and EPUB.</p>
+                      ) : (
+                        <ul className="mt-2 space-y-1.5">
+                          {warnings.map((item, idx) => (
+                            <li key={`${item.format}-${idx}`} className="leading-relaxed">
+                              <strong className="uppercase text-amber-200">{item.format}</strong> ({item.status === 'fallback' ? 'Fallback' : 'Review'}): {item.message}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </details>
+                  );
+                })()}
               </section>
             </>
           ) : (

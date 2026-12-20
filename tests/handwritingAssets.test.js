@@ -115,9 +115,8 @@ describe('vendored local handwriting assets', () => {
     expect(clipperNotice).toContain('Copyright (c) 2005  Tom Wu');
     const guideNotice = fs.readFileSync(path.join(assetRoot, 'licenses', 'guid-typescript-ISC.txt'), 'utf8');
     expect(guideNotice).toContain('no separate LICENSE file');
-    const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-    expect(packageJson.dependencies['@arcships/light-ocr-model-ppocrv6-small']).toBe('0.3.4');
-    expect(packageJson.devDependencies['@arcships/light-ocr-model-ppocrv6-small']).toBeUndefined();
+    expect(provenance.packages.models.version).toBe('0.3.4');
+    expect(provenance.packages.sdk.version).toBe('0.4.2');
   });
 
   it('generates a deterministic offline worker with OCR assets and an API bypass', () => {

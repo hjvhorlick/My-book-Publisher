@@ -35,20 +35,15 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@arcships/light-ocr-model-ppocrv6-small": "0.3.4",
-    "@google/genai": "^2.31.0",
-    "@paddleocr/paddleocr-js": "0.4.2",
     "docx": "^9.6.1",
     "express": "^5.2.1",
     "jszip": "^3.10.1",
     "lucide-react": "^1.16.0",
     "mammoth": "^1.12.0",
     "multer": "^2.1.1",
-    "onnxruntime-web": "1.24.3",
     "pdfkit": "^0.18.0",
     "react": "^19.2.5",
-    "react-dom": "^19.2.5",
-    "react-router-dom": "^7.14.1"
+    "react-dom": "^19.2.5"
   },
   "devDependencies": {
     "@testing-library/react": "^16.3.3",

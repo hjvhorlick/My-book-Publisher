@@ -343,7 +343,7 @@ router.post('/generate', requireAuth, async (req, res) => {
     .join(' | ');
   return res.status(allQuotaLimited ? 429 : 502).json({
     error: allQuotaLimited
-      ? 'All configured AI providers are out of quota or rate-limited. Add a fallback provider or try again later.'
+      ? `All configured AI providers are out of quota, credits, or rate-limited. ${errorDetails}`
       : providerErrors.length > 1
         ? `AI generation failed with all tried providers. ${errorDetails}`
         : `AI generation failed${errorDetails ? ` with ${errorDetails}` : '.'}`,

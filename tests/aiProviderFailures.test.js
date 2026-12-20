@@ -92,37 +92,42 @@ describe('AI provider failure regressions', () => {
     expect(row.last_error).toBe('keep this diagnostic');
   });
 
-  it('migrates the retired OpenAI model, uses saved keys, and reports every Auto error', async () => {
-    const openAiKey = 'sk-test-openai-saved-key-0000000000';
+  it('removes legacy paid provider rows, rejects OpenAI/Groq routes, and uses saved Gemini keys', async () => {
     const geminiKey = 'AIza-test-gemini-saved-key-000000000';
     const environmentKey = 'AIza-test-different-environment-key-0000';
 
     const openAiSave = await request(app)
       .put('/api/ai/providers/openai')
       .set(auth(token))
-      .send({ apiKey: openAiKey, model: 'gpt-5-mini', priority: 1 });
-    expect(openAiSave.status).toBe(200);
+      .send({ apiKey: 'sk-test-openai-saved-key-0000000000', model: 'gpt-6.1-terra', priority: 1 });
+    expect(openAiSave.status).toBe(404);
+
+    const groqSave = await request(app)
+      .put('/api/ai/providers/groq')
+      .set(auth(token))
+      .send({ apiKey: 'gsk_test-groq-saved-key-00000000000', model: 'openai/gpt-oss-20b', priority: 2 });
+    expect(groqSave.status).toBe(404);
+
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO ai_provider_settings (user_id, provider, encrypted_api_key, model, priority, created_at, updated_at)
+      VALUES (?, 'openai', ?, 'gpt-6.1-terra', 1, ?, ?), (?, 'groq', ?, 'openai/gpt-oss-20b', 2, ?, ?)
+    `).run(userId, encryptCredential('sk-legacy-openai-000000'), now, now, userId, encryptCredential('gsk_legacy_groq_000000'), now, now);
+
     const geminiSave = await request(app)
       .put('/api/ai/providers/gemini')
       .set(auth(token))
-      .send({ apiKey: geminiKey, model: 'gemini-3.8-flash', priority: 2 });
+      .send({ apiKey: geminiKey, model: 'gemini-3.8-flash', priority: 1 });
     expect(geminiSave.status).toBe(200);
 
     initDatabase();
-    const migrated = db.prepare(`
-      SELECT model FROM ai_provider_settings WHERE user_id = ? AND provider = 'openai'
-    `).get(userId);
-    expect(migrated.model).toBe('gpt-6.1-terra');
+    const legacyRows = db.prepare(`
+      SELECT provider FROM ai_provider_settings WHERE user_id = ? AND provider IN ('openai', 'groq')
+    `).all(userId);
+    expect(legacyRows).toEqual([]);
 
     process.env.GEMINI_API_KEY = environmentKey;
     const fetchMock = vi.fn(async (url) => {
-      if (String(url).includes('api.openai.com')) {
-        return {
-          ok: false,
-          status: 404,
-          json: async () => ({ error: { message: 'model is retired' } })
-        };
-      }
       if (String(url).includes('generativelanguage.googleapis.com')) {
         return {
           ok: false,
@@ -140,34 +145,12 @@ describe('AI provider failure regressions', () => {
       .send({ prompt, maxWords: 40, provider: 'auto' });
 
     expect(generated.status).toBe(502);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(generated.body.triedProviders).toEqual(['OpenAI (ChatGPT)', 'Google Gemini']);
-    expect(generated.body.providerErrors).toHaveLength(2);
-    expect(generated.body.error).toContain('OpenAI (ChatGPT) (gpt-6.1-terra): model is retired');
-    expect(generated.body.error).toContain('Google Gemini (gemini-3.8-flash): API key not valid. Please pass a valid API key.');
-
-    const openAiCall = fetchMock.mock.calls.find(([url]) => String(url).includes('api.openai.com'));
-    const openAiBody = JSON.parse(openAiCall[1].body);
-    expect(openAiCall[1].headers.Authorization).toBe(`Bearer ${openAiKey}`);
-    expect(openAiBody.model).toBe('gpt-6.1-terra');
-    expect(openAiBody.reasoning).toEqual({ effort: 'low' });
-
-    const geminiCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('generativelanguage.googleapis.com'));
-    expect(geminiCalls).toHaveLength(1);
-    expect(geminiCalls[0][1].headers['x-goog-api-key']).toBe(geminiKey);
-    expect(geminiCalls[0][1].headers['x-goog-api-key']).not.toBe(environmentKey);
-
-    fetchMock.mockClear();
-    const explicit = await request(app)
-      .post('/api/ai/generate')
-      .set(auth(token))
-      .send({ prompt, maxWords: 40, provider: 'openai' });
-    expect(explicit.status).toBe(502);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0][0])).toContain('api.openai.com');
-    expect(explicit.body.error).toContain('OpenAI (ChatGPT)');
-    expect(explicit.body.error).not.toContain('Google Gemini');
-    expect(explicit.body.providerErrors).toHaveLength(1);
+    expect(generated.body.triedProviders).toEqual(['Google Gemini']);
+    expect(generated.body.providerErrors).toHaveLength(1);
+    expect(generated.body.error).toContain('Google Gemini (gemini-3.8-flash): API key not valid. Please pass a valid API key.');
+    expect(fetchMock.mock.calls[0][1].headers['x-goog-api-key']).toBe(geminiKey);
+    expect(fetchMock.mock.calls[0][1].headers['x-goog-api-key']).not.toBe(environmentKey);
   });
 
   it('does not substitute an environment key when a saved credential cannot be decrypted', async () => {

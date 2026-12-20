@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import BlockTextEditor from '../src/components/BlockTextEditor';
 import RichTextField from '../src/components/RichTextField';
+import TextLookPicker from '../src/components/TextLookPicker';
 
 afterEach(() => {
   cleanup();
@@ -19,7 +20,24 @@ const rule = {
 };
 
 describe('compact named text-look picker', () => {
-  it('previews a look and includes it in the editor save payload', () => {
+  it('previews a look via TextLookPicker and keeps BlockTextEditor clean', () => {
+    const onChange = vi.fn();
+    const { rerender, unmount } = render(
+      <TextLookPicker value={{}} onChange={onChange} idPrefix="test-look" />
+    );
+
+    const picker = screen.getByLabelText('Text look');
+    expect(picker.className).toContain('min-h-10');
+    fireEvent.change(picker, { target: { value: 'verse' } });
+    expect(onChange).toHaveBeenCalledWith({ textLook: 'verse' });
+
+    rerender(<TextLookPicker value={{ textLook: 'verse' }} onChange={onChange} idPrefix="test-look" />);
+    const sample = screen.getByTestId('text-look-sample');
+    expect(sample.textContent).toBe('A line of verse');
+    expect(sample.style.fontStyle).toBe('italic');
+    expect(sample.style.fontSize).toBe('14pt');
+    unmount();
+
     const onDone = vi.fn();
     render(
       <BlockTextEditor
@@ -28,22 +46,15 @@ describe('compact named text-look picker', () => {
         value="Poem words"
         rule={rule}
         fieldLabel="Chapter text"
-        semanticBlock={{ id: 'block-look', type: 'paragraph', props: { value: 'Poem words' }, style: {}, children: [] }}
+        semanticBlock={{ id: 'block-look', type: 'paragraph', props: { value: 'Poem words' }, style: { textLook: 'verse' }, children: [] }}
         onDone={onDone}
         onCancel={() => {}}
       />
     );
-
-    const picker = screen.getByLabelText('Text look');
-    expect(picker.className).toContain('min-h-10');
-    fireEvent.change(picker, { target: { value: 'verse' } });
-    const sample = screen.getByTestId('text-look-sample');
-    expect(sample.textContent).toBe('A line of verse');
-    expect(sample.style.fontStyle).toBe('italic');
-    expect(sample.style.fontSize).toBe('14pt');
-
+    expect(screen.queryByLabelText('Text look')).toBeNull();
+    expect(screen.queryByText('More formatting')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Done — put on page' }));
-    expect(onDone).toHaveBeenCalledWith('Poem words', { style: { textLook: 'verse' } });
+    expect(onDone).toHaveBeenCalledWith('Poem words', undefined);
   });
 
   it('renders the selected look as semantic text in the read-only page', () => {

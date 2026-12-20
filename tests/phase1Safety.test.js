@@ -97,16 +97,17 @@ describe('Phase 1 authentication, privacy, and asset safety', () => {
     expect(external.body.endpoints.assist.privacyNotice).toMatch(/local/i);
 
     process.env.GEMINI_API_KEY = 'AIza-phase1-environment-key-000000';
-    await request(app).delete('/api/ai/providers/gemini').set(auth(token));
-    await request(app)
+    const userPrecedence = await request(app).get('/api/ai/status').set(auth(token));
+    expect(userPrecedence.body.configuredProviders.map((provider) => provider.id)).toEqual(['gemini']);
+    expect(userPrecedence.body.configuredProviders.some((provider) => provider.source === 'environment')).toBe(false);
+
+    const groqAttempt = await request(app)
       .put('/api/ai/providers/groq')
       .set(auth(token))
       .send({ apiKey: 'gsk_phase1_test_key_000000000000', model: 'openai/gpt-oss-20b' });
-    const mixed = await request(app).get('/api/ai/status').set(auth(token));
-    expect(mixed.body.configuredProviders.map((provider) => provider.id)).toEqual(['groq']);
-    expect(mixed.body.configuredProviders.some((provider) => provider.source === 'environment')).toBe(false);
+    expect(groqAttempt.status).toBe(404);
 
-    await request(app).delete('/api/ai/providers/groq').set(auth(token));
+    await request(app).delete('/api/ai/providers/gemini').set(auth(token));
     const environmentOnly = await request(app).get('/api/ai/status').set(auth(token));
     expect(environmentOnly.body.configuredProviders).toEqual([
       expect.objectContaining({ id: 'gemini', source: 'environment' })

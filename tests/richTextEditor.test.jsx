@@ -120,5 +120,7 @@ describe('rich-text field and clipboard-safe HTML utilities', () => {
     expect(withAi).toContain('Improve my wording');
     expect(withAi).toContain('Make it fit');
     expect(withAi).toContain('Fix spelling &amp; grammar');
+    expect(withAi).not.toContain('Export compatibility');
+    expect(withAi.indexOf('aria-label="Writing tools"')).toBeLessThan(withAi.indexOf('aria-label="AI writing help"'));
   });
 });

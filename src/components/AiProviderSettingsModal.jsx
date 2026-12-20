@@ -24,14 +24,6 @@ const PROVIDER_LINKS = {
   gemini: {
     keys: 'https://aistudio.google.com/app/apikey',
     pricing: 'https://ai.google.dev/gemini-api/docs/pricing'
-  },
-  groq: {
-    keys: 'https://console.groq.com/keys',
-    pricing: 'https://groq.com/pricing'
-  },
-  openai: {
-    keys: 'https://platform.openai.com/api-keys',
-    pricing: 'https://openai.com/api/pricing/'
   }
 };
 
@@ -366,7 +358,7 @@ export default function AiProviderSettingsModal({ open, onClose, onConfiguredCha
               <KeyRound className="h-5 w-5 text-[#F5C451]" /> AI and image provider keys
             </h2>
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#F3D78B]">
-              Connect OpenAI (ChatGPT) or Google Gemini for writing ideas, custom refinements, and formatting polish. Stylus handwriting recognition runs entirely on your device and never uses these keys. Pexels and Pixabay image-search keys are managed below; all keys are encrypted on this server.
+              Connect Google Gemini (which offers a free-tier option) for writing ideas, custom refinements, and formatting polish. Stylus handwriting recognition runs entirely on your device for free and never uses an API key. Pexels and Pixabay image-search keys are managed below; all keys are encrypted on this server.
             </p>
           </div>
           <button type="button" aria-label="Close API key settings" onClick={onClose} disabled={Boolean(busyId)} className="rounded-xl p-2 text-[#FDE08D] hover:bg-white/10 disabled:opacity-40">
@@ -387,8 +379,7 @@ export default function AiProviderSettingsModal({ open, onClose, onConfiguredCha
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm font-bold text-[#FDE08D]">{provider.name}</h3>
-                      {provider.id === 'openai' && <span className="rounded-full border border-emerald-300/40 bg-emerald-950/50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-emerald-100">ChatGPT Writing + Polish</span>}
-                      {provider.id === 'gemini' && <span className="rounded-full border border-amber-200/35 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-100">AI Writing + Polish</span>}
+                      {provider.id === 'gemini' && <span className="rounded-full border border-emerald-300/40 bg-emerald-950/50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-emerald-100">Free tier available</span>}
                       <span className={`rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider ${provider.configured ? 'bg-emerald-900/60 text-emerald-200' : 'bg-slate-800 text-slate-300'}`}>
                         {provider.configured ? `Configured · •••• ${provider.keyLastFour}` : 'Not configured'}
                       </span>
@@ -619,7 +610,7 @@ export default function AiProviderSettingsModal({ open, onClose, onConfiguredCha
           </section>
 
           <div className="rounded-2xl border border-amber-200/30 bg-[#061128]/70 p-3 text-[11px] leading-relaxed text-[#F3D78B]">
-            <strong className="text-[#FDE08D]">Costs and limits change.</strong> Some Gemini models may have limited no-cost access; Groq pricing and rate limits vary by model and account, and OpenAI API usage is paid. Actual availability, rate limits, and pricing depend on your provider account and selected model. Check each provider’s current terms and pricing before use. Usage totals below come from provider-reported tokens; cost is not estimated here.
+            <strong className="text-[#FDE08D]">Free-tier limits change.</strong> Google Gemini offers a free-tier option in Google AI Studio, though actual availability, quotas, and rate limits depend on your account and selected model. Check Google’s current terms and limits before use. Usage totals below come from Gemini-reported tokens; no paid AI providers are connected in this app.
           </div>
 
           {!loading && providers.length === 0 && <p className="py-8 text-center text-xs text-[#F3D78B]">No provider settings are available.</p>}

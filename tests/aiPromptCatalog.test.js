@@ -87,11 +87,27 @@ describe('field-aware AI prompt catalog', () => {
     expect(prompt).toContain('Page heading: Under the Blue Trees');
     expect(prompt).toContain('Page subtitle / deck: A light appears between the branches');
     expect(prompt).toContain('Selected visual template: Midnight Storybook');
+    expect(prompt).toContain('Required writing style & voice:');
+    expect(prompt).toContain('children’s storytelling');
+    expect(prompt).toContain('Aim to fill most of the writing area');
     expect(prompt).toContain('Field to fill: Picture-book story text (storyText)');
     expect(prompt).toContain('Relevant image or field details: A silver lantern glows near the orchard gate.');
     expect(prompt).toContain('Maximum length: 42 words.');
     expect(prompt).toContain('The lantern blinked twice.');
     expect(prompt).not.toContain('<strong>');
+
+    const magPrompt = buildAiFieldPrompt({
+      categoryId: 'magazine',
+      project: { title: 'City Light Issue', publicationType: 'magazine' },
+      templateName: 'Modern Feature',
+      templateDesc: 'Bold editorial spread.',
+      fieldKey: 'articleBody',
+      maxWords: 120
+    });
+    expect(magPrompt).toContain('Magazine & Newsletter');
+    expect(magPrompt).toContain('editorial magazine journalism');
+    expect(magPrompt).toContain('Selected visual template: Modern Feature — Bold editorial spread.');
+    expect(magPrompt).toContain('Aim to fill most of the writing area');
   });
 
   it('uses a safe, bounded generic profile for new fields until their prompt is catalogued', () => {

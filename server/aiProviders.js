@@ -36,28 +36,8 @@ const PROVIDERS = Object.freeze({
     kind: 'gemini',
     defaultModel: 'gemini-3.8-flash',
     modelsEndpoint: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000',
-    priceType: 'free-or-paid',
-    description: 'Flash models may have a no-cost quota; limits vary by model and project.'
-  },
-  groq: {
-    id: 'groq',
-    name: 'Groq',
-    kind: 'openai-compatible',
-    endpoint: 'https://api.groq.com/openai/v1/chat/completions',
-    modelsEndpoint: 'https://api.groq.com/openai/v1/models',
-    defaultModel: 'openai/gpt-oss-20b',
-    priceType: 'usage-based',
-    description: 'Hosted models with published per-model prices and account-specific rate limits; check current model availability.'
-  },
-  openai: {
-    id: 'openai',
-    name: 'OpenAI (ChatGPT)',
-    kind: 'openai-compatible',
-    endpoint: 'https://api.openai.com/v1/responses',
-    modelsEndpoint: 'https://api.openai.com/v1/models',
-    defaultModel: 'gpt-6.1-terra',
-    priceType: 'paid',
-    description: 'Powers writing ideas, text correction, and formatting polish via ChatGPT API. Stylus handwriting recognition is local and does not use this key.'
+    priceType: 'free-tier-available',
+    description: 'Offers a free-tier option via Google AI Studio; no-cost quotas and rate limits vary by model and account.'
   }
 });
 
@@ -92,45 +72,22 @@ function isPlaceholderKey(value) {
   return false;
 }
 
-function usageFromResponse(providerId, payload) {
-  if (providerId === 'gemini') {
-    const usage = payload?.usageMetadata || {};
-    const promptTokens = Number(usage.promptTokenCount || 0);
-    const completionTokens = Number(usage.candidatesTokenCount || 0);
-    return {
-      promptTokens,
-      completionTokens,
-      totalTokens: Number(usage.totalTokenCount || promptTokens + completionTokens)
-    };
-  }
-  const usage = payload?.usage || {};
-  const promptTokens = Number(usage.prompt_tokens || usage.input_tokens || 0);
-  const completionTokens = Number(usage.completion_tokens || usage.output_tokens || 0);
+function usageFromResponse(_providerId, payload) {
+  const usage = payload?.usageMetadata || {};
+  const promptTokens = Number(usage.promptTokenCount || 0);
+  const completionTokens = Number(usage.candidatesTokenCount || 0);
   return {
     promptTokens,
     completionTokens,
-    totalTokens: Number(usage.total_tokens || usage.totalTokens || promptTokens + completionTokens)
+    totalTokens: Number(usage.totalTokenCount || promptTokens + completionTokens)
   };
 }
 
-function responseText(providerId, payload) {
-  if (providerId === 'gemini') {
-    return (payload?.candidates?.[0]?.content?.parts || [])
-      .map((part) => part.text || '')
-      .join('')
-      .trim();
-  }
-  if (providerId === 'openai') {
-    if (payload?.output_text) return String(payload.output_text).trim();
-    return (payload?.output || [])
-      .flatMap((item) => item.content || [])
-      .filter((part) => part.type === 'output_text')
-      .map((part) => part.text || '')
-      .join('')
-      .trim();
-  }
-  const message = payload?.choices?.[0]?.message?.content;
-  return (Array.isArray(message) ? message.map((part) => part.text || '').join('') : String(message || '')).trim();
+function responseText(_providerId, payload) {
+  return (payload?.candidates?.[0]?.content?.parts || [])
+    .map((part) => part.text || '')
+    .join('')
+    .trim();
 }
 
 function isQuotaOrRateError(status, message = '') {
@@ -180,9 +137,7 @@ async function listModelsWithProvider({ providerId, apiKey }) {
   if (!provider) throw new Error('Unsupported AI provider.');
   if (!String(apiKey || '').trim()) throw new Error(`Add a ${provider.name} API key to load models.`);
 
-  const headers = providerId === 'gemini'
-    ? { 'x-goog-api-key': apiKey }
-    : { Authorization: `Bearer ${apiKey}` };
+  const headers = { 'x-goog-api-key': apiKey };
   const response = await requestProviderUrl(provider.modelsEndpoint, {
     method: 'GET',
     headers,
@@ -199,9 +154,9 @@ async function listModelsWithProvider({ providerId, apiKey }) {
     throw new Error(String(message).slice(0, 800));
   }
 
-  const sourceModels = providerId === 'gemini'
-    ? (payload.models || []).filter((entry) => (entry.supportedGenerationMethods || []).includes('generateContent'))
-    : (payload.data || payload.models || []);
+  const sourceModels = (payload.models || []).filter((entry) =>
+    (entry.supportedGenerationMethods || []).includes('generateContent')
+  );
   const models = sourceModels
     .map((entry) => {
       const id = String(entry.name || entry.id || '').replace(/^models\//, '').trim();
@@ -229,94 +184,60 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
   const userPrompt = `${prompt}\n\nFinal requirement: return no more than ${maxWords} words.`;
   let payload;
 
-  if (provider.kind === 'gemini') {
-    const candidateModels = orderedGeminiCandidates(model, [
-      'gemini-3.5-flash-lite',
-      'gemini-3.1-flash-lite'
-    ]);
+  const candidateModels = orderedGeminiCandidates(model, [
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite'
+  ]);
 
-    let lastError = null;
-    let successfulModel = model;
+  let lastError = null;
+  let successfulModel = model;
 
-    for (const currentModel of candidateModels) {
-      const usesGemini3 = /^gemini-3\./i.test(currentModel);
-      const isFlashLite = /flash-lite/i.test(currentModel);
-      const timeoutMs = isFlashLite ? 20_000 : 8_000;
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(currentModel)}:generateContent`;
-      try {
-        payload = await postJson(url, {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-          'User-Agent': 'aistudio-build'
-        }, {
-          systemInstruction: { parts: [{ text: systemInstructions }] },
-          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          generationConfig: {
-            maxOutputTokens: usesGemini3 ? Math.max(outputTokens, 1024) : outputTokens,
-            responseMimeType: 'text/plain',
-            ...(usesGemini3 ? { thinkingConfig: { thinkingLevel: 'low' } } : {})
-          }
-        }, timeoutMs);
-        slowModelCooldownUntil.delete(currentModel);
-        successfulModel = currentModel;
-        break;
-      } catch (err) {
-        lastError = err;
-        if (isQuotaOrRateError(err.status, err.message)) {
-          throw err;
+  for (const currentModel of candidateModels) {
+    const usesGemini3 = /^gemini-3\./i.test(currentModel);
+    const isFlashLite = /flash-lite/i.test(currentModel);
+    const timeoutMs = isFlashLite ? 20_000 : 8_000;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(currentModel)}:generateContent`;
+    try {
+      payload = await postJson(url, {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+        'User-Agent': 'aistudio-build'
+      }, {
+        systemInstruction: { parts: [{ text: systemInstructions }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          maxOutputTokens: usesGemini3 ? Math.max(outputTokens, 1024) : outputTokens,
+          responseMimeType: 'text/plain',
+          ...(usesGemini3 ? { thinkingConfig: { thinkingLevel: 'low' } } : {})
         }
-        const isTimeout = Boolean(err.timedOut || /timed out/i.test(err.message) || err.cause?.name === 'TimeoutError' || err.cause?.name === 'AbortError');
-        if (isTimeout) markModelSlow(currentModel);
-        if (isTimeout || err.status === 503 || err.status === 404 || /high demand|temporarily unavailable/i.test(err.message)) {
-          continue;
-        }
+      }, timeoutMs);
+      slowModelCooldownUntil.delete(currentModel);
+      successfulModel = currentModel;
+      break;
+    } catch (err) {
+      lastError = err;
+      if (isQuotaOrRateError(err.status, err.message)) {
         throw err;
       }
+      const isTimeout = Boolean(err.timedOut || /timed out/i.test(err.message) || err.cause?.name === 'TimeoutError' || err.cause?.name === 'AbortError');
+      if (isTimeout) markModelSlow(currentModel);
+      if (isTimeout || err.status === 503 || err.status === 404 || /high demand|temporarily unavailable/i.test(err.message)) {
+        continue;
+      }
+      throw err;
     }
+  }
 
-    if (!payload && lastError) {
-      throw lastError;
-    }
-
-    const text = responseText(providerId, payload);
-    if (!text) throw new Error(`${provider.name} returned no text. Try another model or provider.`);
-    return {
-      text,
-      usage: usageFromResponse(providerId, payload),
-      model: successfulModel
-    };
-  } else if (providerId === 'openai') {
-    payload = await postJson(provider.endpoint, {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`
-    }, {
-      model,
-      instructions: systemInstructions,
-      input: userPrompt,
-      ...(model === PROVIDERS.openai.defaultModel ? { reasoning: { effort: 'low' } } : {}),
-      max_output_tokens: outputTokens
-    });
-  } else {
-    payload = await postJson(provider.endpoint, {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`
-    }, {
-      model,
-      messages: [
-        { role: 'system', content: systemInstructions },
-        { role: 'user', content: userPrompt }
-      ],
-      temperature: 0.7,
-      max_tokens: outputTokens
-    });
+  if (!payload && lastError) {
+    throw lastError;
   }
 
   const text = responseText(providerId, payload);
-  if (!text) throw new Error(`${provider.name} returned no text. Try another model or provider.`);
+  if (!text) throw new Error(`${provider.name} returned no text. Try another model.`);
   return {
     text,
     usage: usageFromResponse(providerId, payload),
-    model
+    model: successfulModel
   };
 }
 

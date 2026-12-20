@@ -379,14 +379,11 @@ function initDatabase() {
       AND (model LIKE 'gemini-2.5-%' OR model = 'gemini-3.7-flash')
   `).run(new Date().toISOString());
 
-  // GPT-5 mini and its snapshot are shut down. Move saved OpenAI settings to
-  // the replacement recommended by OpenAI without changing the saved key.
+  // Remove legacy paid AI provider rows so only free-tier-capable providers remain.
   db.prepare(`
-    UPDATE ai_provider_settings
-    SET model = 'gpt-6.1-terra', updated_at = ?
-    WHERE provider = 'openai'
-      AND model IN ('gpt-5-mini', 'gpt-5-mini-2025-08-07')
-  `).run(new Date().toISOString());
+    DELETE FROM ai_provider_settings
+    WHERE provider IN ('openai', 'groq')
+  `).run();
 
   if (isDemoModeEnabled()) {
     seedDemoAccountIfNeeded();

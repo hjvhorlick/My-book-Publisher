@@ -5,8 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import TemplateStructurePageRenderer from '../src/components/TemplateStructurePageRenderer.jsx';
 import WritingStudioView from '../src/views/WritingStudioView.jsx';
 import { TEMPLATES_BY_CATEGORY } from '../src/data/visualTemplatesCatalog.js';
-import { canonicalChapterToLegacy, legacyChapterToCanonical } from '../shared/documentModel.mjs';
-import { buildCanonicalChapterSavePayload, buildChapterPagePatch } from '../src/utils/chapterPages.js';
+import { canonicalBlocksToHtml, legacyChapterToCanonical } from '../shared/documentModel.mjs';
 
 function makeChapter({ categoryId = 'book', sectionType = 'chapter', layoutId = 'longform-chapter', structuredData } = {}) {
   const base = {
@@ -20,6 +19,31 @@ function makeChapter({ categoryId = 'book', sectionType = 'chapter', layoutId = 
     }
   };
   return { ...base, canonicalData: legacyChapterToCanonical(base, { categoryId }) };
+}
+
+function withBlockPatch(chapter, pageIdx, field, patch = {}) {
+  return {
+    ...chapter,
+    canonicalData: {
+      ...chapter.canonicalData,
+      pages: chapter.canonicalData.pages.map((page, index) => (
+        index !== pageIdx
+          ? page
+          : {
+              ...page,
+              blocks: page.blocks.map((block) => (
+                (block.props?.field || block.compatibility?.field) !== field
+                  ? block
+                  : {
+                      ...block,
+                      ...(patch.props ? { props: { ...block.props, ...patch.props } } : {}),
+                      ...(patch.style ? { style: { ...block.style, ...patch.style } } : {})
+                    }
+              ))
+            }
+      ))
+    }
+  };
 }
 
 function makeTwoPageChapter() {
@@ -67,23 +91,6 @@ function renderWorkflow(chapter, categoryId) {
   return { onDraftChange, onSaveChapter };
 }
 
-function latestOperation(chapter, onDraftChange, field) {
-  const draftPatch = onDraftChange.mock.lastCall?.[2];
-  expect(draftPatch?.semanticPatch).toBeTruthy();
-  const canonicalBlock = chapter.canonicalData.pages[0].blocks.find((block) => block.props.field === field);
-  const operation = draftPatch.semanticPatch.blocks.find((block) => block.id === canonicalBlock.id);
-  expect(operation).toBeTruthy();
-  return { draftPatch, canonicalBlock, operation };
-}
-
-function payloadFor(chapter, categoryId, draftPatch) {
-  return buildCanonicalChapterSavePayload(
-    chapter,
-    buildChapterPagePatch(chapter, 0, draftPatch),
-    { categoryId }
-  );
-}
-
 async function finishEditor() {
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Done — put on page' }));
@@ -97,35 +104,36 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('Phase 3 active template semantic props workflow', () => {
-  it('retains successive unsaved callout props and styles in the preview and coordinator payload', async () => {
-    const chapter = makeChapter();
-    const { onDraftChange } = renderWorkflow(chapter, 'book');
+describe('Phase 3 active template semantic props rendering and clean editor', () => {
+  it('omits More formatting from BlockTextEditor while preserving saved callout props and styles', async () => {
+    const chapter = withBlockPatch(makeChapter(), 0, 'marginNote', {
+      props: { title: 'Saved title', tone: 'warning' },
+      style: { alignment: 'center' }
+    });
+    renderWorkflow(chapter, 'book');
+
+    expect(document.querySelector('[data-block-field="marginNote"] .callout-tone-warning')).not.toBeNull();
+    expect(document.querySelector('[data-block-field="marginNote"] .rich-preview').style.textAlign).toBe('center');
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit Margin note', exact: true }));
-    fireEvent.change(screen.getByLabelText('Callout tone'), { target: { value: 'warning' } });
+    expect(screen.queryByText('More formatting')).toBeNull();
+    expect(screen.queryByLabelText('Callout heading')).toBeNull();
+    expect(screen.queryByLabelText('Callout tone')).toBeNull();
+    expect(screen.queryByLabelText(/Alignment/)).toBeNull();
     await finishEditor();
 
     expect(document.querySelector('[data-block-field="marginNote"] .callout-tone-warning')).not.toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Margin note', exact: true }));
-    expect(screen.getByLabelText('Callout tone').value).toBe('warning');
-    fireEvent.change(screen.getByLabelText('Callout heading'), { target: { value: 'Draft title' } });
-    fireEvent.change(screen.getByLabelText(/Alignment/), { target: { value: 'center' } });
-    await finishEditor();
-
     expect(document.querySelector('[data-block-field="marginNote"] .rich-preview').style.textAlign).toBe('center');
-    const { draftPatch, canonicalBlock, operation } = latestOperation(chapter, onDraftChange, 'marginNote');
-    expect(operation.props).toMatchObject({ title: 'Draft title', tone: 'warning' });
-    expect(operation.style).toMatchObject({ alignment: 'center' });
-    const payload = payloadFor(chapter, 'book', draftPatch);
-    const savedBlock = payload.canonicalData.pages[0].blocks.find((block) => block.id === canonicalBlock.id);
-    expect(savedBlock.props).toMatchObject({ title: 'Draft title', tone: 'warning', value: '<p>Margin words</p>' });
-    expect(savedBlock.style).toMatchObject({ alignment: 'center' });
   });
 
-  it('includes unsaved semantic props in the studio read-only preview without saving', async () => {
+  it('includes saved semantic props in the studio read-only preview without saving', () => {
     const template = TEMPLATES_BY_CATEGORY.book[0];
-    const chapter = { ...makeChapter(), layoutId: template.layoutId };
+    const chapter = withBlockPatch(
+      { ...makeChapter(), layoutId: template.layoutId },
+      0,
+      'marginNote',
+      { props: { tone: 'warning' } }
+    );
     const onSaveChapter = vi.fn(() => new Promise(() => {}));
     render(<WritingStudioView
       project={{
@@ -142,23 +150,22 @@ describe('Phase 3 active template semantic props workflow', () => {
       notify={() => {}}
     />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Margin note', exact: true }));
-    fireEvent.change(screen.getByLabelText('Callout tone'), { target: { value: 'warning' } });
-    await finishEditor();
     fireEvent.click(screen.getByRole('button', { name: 'Preview this page as readers will see it, before saving' }));
-
     const dialog = screen.getByRole('dialog', { name: 'Preview this page' });
     expect(within(dialog).getByText('Margin words')).toBeTruthy();
     expect(dialog.querySelector('[data-block-field="marginNote"] .callout-tone-warning')).not.toBeNull();
     expect(within(dialog).queryByRole('button', { name: /Edit Margin note/ })).toBeNull();
     expect(onSaveChapter).not.toHaveBeenCalled();
-    const savedBlock = chapter.canonicalData.pages[0].blocks.find((block) => block.props.field === 'marginNote');
-    expect(savedBlock.props.tone).toBe('note');
   });
 
-  it('keeps a second-page semantic preview on its own canonical page', async () => {
+  it('keeps a second-page semantic preview on its own canonical page', () => {
     const template = TEMPLATES_BY_CATEGORY.book[0];
-    const chapter = { ...makeTwoPageChapter(), layoutId: template.layoutId };
+    const chapter = withBlockPatch(
+      { ...makeTwoPageChapter(), layoutId: template.layoutId },
+      1,
+      'marginNote',
+      { props: { tone: 'warning' } }
+    );
     render(<WritingStudioView
       project={{
         id: 'project-second-page-preview', title: 'Preview book', publicationType: 'book',
@@ -174,20 +181,15 @@ describe('Phase 3 active template semantic props workflow', () => {
       notify={() => {}}
     />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Margin note', exact: true }));
-    fireEvent.change(screen.getByLabelText('Callout tone'), { target: { value: 'warning' } });
-    await finishEditor();
     fireEvent.click(screen.getByRole('button', { name: 'Preview this page as readers will see it, before saving' }));
-
     const dialog = screen.getByRole('dialog', { name: 'Preview this page' });
     const previewBlock = dialog.querySelector('[data-block-field="marginNote"]');
     expect(previewBlock.textContent).toContain('Second margin');
     expect(previewBlock.querySelector('.callout-tone-warning')).not.toBeNull();
     expect(dialog.textContent).not.toContain('First margin');
-    expect(chapter.canonicalData.pages[1].blocks.find((block) => block.props.field === 'marginNote').props.tone).toBe('note');
   });
 
-  it('provides semantic inspectors on later pages of legacy chapters without a canonical snapshot', async () => {
+  it('shows the Written Style picker at the top of WritingStudioView and keeps legacy editors clean', () => {
     const template = TEMPLATES_BY_CATEGORY.book[0];
     const { canonicalData: ignoredCanonical, ...legacyChapter } = makeTwoPageChapter();
     const chapter = { ...legacyChapter, layoutId: template.layoutId };
@@ -206,53 +208,33 @@ describe('Phase 3 active template semantic props workflow', () => {
       notify={() => {}}
     />);
 
+    expect(screen.getByRole('group', { name: /Written style examples/i })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Edit Margin note', exact: true }));
-    expect(screen.getByLabelText('Callout tone')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Callout tone'), { target: { value: 'tip' } });
-    await finishEditor();
-    expect(document.querySelector('[data-block-field="marginNote"] .callout-tone-tip')).not.toBeNull();
+    expect(screen.queryByText('More formatting')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   });
 
-  it('shows quote attribution in the working preview and derived publication HTML', async () => {
-    const chapter = makeChapter();
-    const { onDraftChange } = renderWorkflow(chapter, 'book');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Chapter epigraph', exact: true }));
-    fireEvent.change(screen.getByLabelText('Quote attribution'), { target: { value: 'Integrated author' } });
-    await finishEditor();
-
+  it('renders saved quote attribution, heading levels, and numbered lists in publication HTML', () => {
+    const quoteBase = makeChapter();
+    const quoteChapter = withBlockPatch(quoteBase, 0, 'epigraph', { props: { attribution: 'Integrated author' } });
+    renderWorkflow(quoteChapter, 'book');
     expect(document.querySelector('[data-block-field="epigraph"]').textContent).toContain('Integrated author');
-    const { draftPatch, operation } = latestOperation(chapter, onDraftChange, 'epigraph');
-    expect(operation.props).toMatchObject({ attribution: 'Integrated author' });
-    const payload = payloadFor(chapter, 'book', draftPatch);
-    expect(canonicalChapterToLegacy(payload.canonicalData, chapter).contentHtml).toContain('Integrated author');
-  });
+    expect(canonicalBlocksToHtml(quoteChapter.canonicalData.pages[0])).toContain('Integrated author');
+    cleanup();
 
-  it('reopens a pending heading level and derives the selected export heading', async () => {
-    const chapter = makeChapter({
+    const infoBase = makeChapter({
       categoryId: 'informational', sectionType: 'informational_unit', layoutId: 'info-reference-unit',
       structuredData: {
         pageStructure: 0, overview: '<p>Overview words</p>',
         calloutTitle: 'Original heading', calloutBody: '<p>Callout words</p>'
       }
     });
-    const { onDraftChange } = renderWorkflow(chapter, 'informational');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Callout heading', exact: true }));
-    fireEvent.change(screen.getByLabelText('Heading level'), { target: { value: '4' } });
-    await finishEditor();
+    const infoChapter = withBlockPatch(infoBase, 0, 'calloutTitle', { props: { level: 4 } });
+    const infoDerived = canonicalBlocksToHtml(infoChapter.canonicalData.pages[0]);
+    expect(infoDerived).toContain('<h4');
+    expect(infoDerived).toContain('Original heading');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Callout heading', exact: true }));
-    expect(screen.getByLabelText('Heading level').value).toBe('4');
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    const { draftPatch, operation } = latestOperation(chapter, onDraftChange, 'calloutTitle');
-    expect(operation.props).toMatchObject({ level: 4 });
-    const payload = payloadFor(chapter, 'informational', draftPatch);
-    const derived = canonicalChapterToLegacy(payload.canonicalData, chapter).contentHtml;
-    expect(derived).toContain('<h4');
-    expect(derived).toContain('Original heading');
-  });
-
-  it('reopens a pending numbered-list flag without dropping paragraph-based items', async () => {
-    const chapter = makeChapter({
+    const cookBase = makeChapter({
       categoryId: 'cookbook', sectionType: 'recipe', layoutId: 'recipe-classic-card',
       structuredData: {
         pageStructure: 0,
@@ -260,20 +242,10 @@ describe('Phase 3 active template semantic props workflow', () => {
         stepsHtml: '<p>Mix</p>', steps: ['Mix']
       }
     });
-    const { onDraftChange } = renderWorkflow(chapter, 'cookbook');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Recipe ingredients', exact: true }));
-    fireEvent.click(screen.getByRole('checkbox', { name: /Numbered list/ }));
-    await finishEditor();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Recipe ingredients', exact: true }));
-    expect(screen.getByRole('checkbox', { name: /Numbered list/ }).checked).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    const { draftPatch, operation } = latestOperation(chapter, onDraftChange, 'ingredientsHtml');
-    expect(operation.props).toMatchObject({ ordered: true });
-    const payload = payloadFor(chapter, 'cookbook', draftPatch);
-    const derived = canonicalChapterToLegacy(payload.canonicalData, chapter).contentHtml;
-    expect(derived).toContain('<ol');
-    expect(derived).toContain('<li>One</li>');
-    expect(derived).toContain('<li>Two</li>');
+    const cookChapter = withBlockPatch(cookBase, 0, 'ingredientsHtml', { props: { ordered: true } });
+    const cookDerived = canonicalBlocksToHtml(cookChapter.canonicalData.pages[0]);
+    expect(cookDerived).toContain('<ol');
+    expect(cookDerived).toContain('<li>One</li>');
+    expect(cookDerived).toContain('<li>Two</li>');
   });
 });

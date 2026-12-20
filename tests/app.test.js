@@ -75,16 +75,16 @@ describe('Folio & Quill Book Publishing Studio — End-to-End Acceptance Suite',
     expect(Array.isArray(libA.body.projects)).toBe(true);
   });
 
-  it('encrypts per-user AI keys, tracks tokens, and fails over on provider quotas', async () => {
+  it('encrypts per-user Gemini AI keys, tracks tokens, and rejects removed paid providers', async () => {
     const initial = await request(app)
       .get('/api/ai/providers')
       .set('Authorization', `Bearer ${authorAToken}`);
     expect(initial.status).toBe(200);
-    expect(initial.body.providers).toHaveLength(3);
-    expect(initial.body.providers.every((provider) => !provider.configured)).toBe(true);
+    expect(initial.body.providers).toHaveLength(1);
+    expect(initial.body.providers[0].id).toBe('gemini');
+    expect(initial.body.providers[0].configured).toBe(false);
 
     const geminiKey = 'AIza-test-user-key-000000000000000000';
-    const groqKey = 'gsk_test-user-key-0000000000000000';
     const geminiSave = await request(app)
       .put('/api/ai/providers/gemini')
       .set('Authorization', `Bearer ${authorAToken}`)
@@ -95,8 +95,14 @@ describe('Folio & Quill Book Publishing Studio — End-to-End Acceptance Suite',
     const groqSave = await request(app)
       .put('/api/ai/providers/groq')
       .set('Authorization', `Bearer ${authorAToken}`)
-      .send({ apiKey: groqKey, model: 'openai/gpt-oss-20b', priority: 2 });
-    expect(groqSave.status).toBe(200);
+      .send({ apiKey: 'gsk_test-user-key-0000000000000000', model: 'openai/gpt-oss-20b', priority: 2 });
+    expect(groqSave.status).toBe(404);
+
+    const openaiSave = await request(app)
+      .put('/api/ai/providers/openai')
+      .set('Authorization', `Bearer ${authorAToken}`)
+      .send({ apiKey: 'sk-test-user-key-0000000000000000', model: 'gpt-6.1-terra', priority: 2 });
+    expect(openaiSave.status).toBe(404);
 
     const owner = db.prepare('SELECT user_id FROM sessions WHERE token = ?').get(authorAToken);
     const savedKey = db.prepare('SELECT encrypted_api_key FROM ai_provider_settings WHERE user_id = ? AND provider = ?').get(owner.user_id, 'gemini');
@@ -163,14 +169,6 @@ describe('Folio & Quill Book Publishing Studio — End-to-End Acceptance Suite',
         ok: false,
         status: 429,
         json: async () => ({ error: { message: 'quota exceeded for this model' } })
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          choices: [{ message: { content: '1. Mix flour.\n2. Bake gently.' } }],
-          usage: { prompt_tokens: 15, completion_tokens: 12, total_tokens: 27 }
-        })
       });
     vi.stubGlobal('fetch', fetchMock);
     try {
@@ -179,20 +177,16 @@ describe('Folio & Quill Book Publishing Studio — End-to-End Acceptance Suite',
         .set('Authorization', `Bearer ${authorAToken}`)
         .send({ prompt: 'Write a concise recipe method for this field.', maxWords: 25 });
 
-      expect(generated.status).toBe(200);
-      expect(generated.body.provider).toBe('groq');
-      expect(generated.body.fallbackProviders).toEqual(['Google Gemini']);
-      expect(generated.body.wordCount).toBe(6);
-      expect(generated.body.usage.totalTokens).toBe(27);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(generated.status).toBe(429);
+      expect(generated.body.error).toContain('quota exceeded');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
 
       const settingsAfter = await request(app)
         .get('/api/ai/providers')
         .set('Authorization', `Bearer ${authorAToken}`);
       const gemini = settingsAfter.body.providers.find((provider) => provider.id === 'gemini');
-      const groq = settingsAfter.body.providers.find((provider) => provider.id === 'groq');
       expect(gemini.lastError).toContain('quota exceeded');
-      expect(groq.usage).toMatchObject({ requests: 1, promptTokens: 15, completionTokens: 12, totalTokens: 27 });
+      expect(gemini.usage).toMatchObject({ requests: 1, promptTokens: 5, completionTokens: 1, totalTokens: 6 });
     } finally {
       vi.unstubAllGlobals();
     }

@@ -57,6 +57,35 @@ function sha256(filePath) {
   return createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
+function verifyPrebuiltAssets() {
+  const provenancePath = path.join(outputRoot, 'provenance.json');
+  if (!fs.existsSync(provenancePath)) {
+    throw new Error('OCR source packages are not installed and public/handwriting/provenance.json is missing.');
+  }
+  const provenance = JSON.parse(fs.readFileSync(provenancePath, 'utf8'));
+  const required = [
+    ['publicWorker', path.join(outputRoot, 'paddleocr-worker.js')],
+    ['detTar', path.join(outputRoot, 'models', 'det.tar')],
+    ['recTar', path.join(outputRoot, 'models', 'rec.tar')],
+    ['ortMjs', path.join(outputRoot, 'ort', 'ort-wasm-simd-threaded.mjs')],
+    ['ortWasm', path.join(outputRoot, 'ort', 'ort-wasm-simd-threaded.wasm')]
+  ];
+  for (const [key, filePath] of required) {
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`Missing pre-built handwriting asset: ${path.relative(root, filePath)}`);
+    }
+    if (sha256(filePath) !== provenance.files?.[key]?.sha256) {
+      throw new Error(`Hash mismatch for pre-built handwriting asset: ${path.relative(root, filePath)}`);
+    }
+  }
+  console.log('Verified pre-built local handwriting assets in public/handwriting');
+}
+
+if (!fs.existsSync(modelRoot) || !fs.existsSync(ortRoot) || !fs.existsSync(sdkRoot)) {
+  verifyPrebuiltAssets();
+  process.exit(0);
+}
+
 function readVersion(packageRoot) {
   return JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version;
 }

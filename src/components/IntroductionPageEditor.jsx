@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Feather, LoaderCircle } from 'lucide-react';
 import RichTextField from './RichTextField';
 import { countRichTextWords, richHtmlToPlainText } from '../utils/richText';
+import { getWrittenStylePreset, writtenStyleToCssVars } from '../data/writtenStyleCatalog';
 
 /**
  * Full-page Introduction editor — the missing front-of-book page where the
@@ -23,13 +24,16 @@ export default function IntroductionPageEditor({
   aiContextProject = undefined
 }) {
   const tpl = visualTemplate || {};
+  const categoryId = project?.publicationType || project?.bookType || 'photobook';
+  const writtenStyle = getWrittenStylePreset(categoryId, project?.coverConfig?.writtenStyleId);
   const palette = {
     pageBg: tpl.pageBg || '#FCF8F1',
     pageText: tpl.pageText || '#263142',
     border: tpl.borderColor || '#B68745',
     accent: tpl.accentColor || tpl.borderColor || '#8F6534',
-    font: fontFamily || tpl.fontFamily || 'Georgia, serif'
+    font: writtenStyle?.bodyFont || fontFamily || tpl.fontFamily || 'Georgia, serif'
   };
+  const writtenStyleVars = writtenStyleToCssVars(writtenStyle, palette);
   const borderStyle = tpl.borderStyle || 'double-gold';
 
   const [draftTitle, setDraftTitle] = useState(introduction?.title || 'Introduction');
@@ -104,8 +108,8 @@ export default function IntroductionPageEditor({
             onChange={(e) => { setDraftTitle(e.target.value); setHasChanges(true); }}
             readOnly={!editable}
             aria-label="Introduction page heading"
-            className="w-full bg-transparent text-center text-2xl font-bold italic outline-none sm:text-3xl"
-            style={{ color: 'inherit', fontFamily: palette.font }}
+            className="ws-intro-heading w-full bg-transparent text-center text-2xl font-bold italic outline-none sm:text-3xl"
+            style={{ color: 'inherit', fontFamily: writtenStyle?.headingFont || palette.font }}
           />
         </div>
       );
@@ -118,10 +122,10 @@ export default function IntroductionPageEditor({
             onChange={(e) => { setDraftTitle(e.target.value); setHasChanges(true); }}
             readOnly={!editable}
             aria-label="Introduction page heading"
-            className="text-center text-2xl font-bold italic outline-none sm:text-3xl"
+            className="ws-intro-heading text-center text-2xl font-bold italic outline-none sm:text-3xl"
             style={{
               color: palette.accent,
-              fontFamily: palette.font,
+              fontFamily: writtenStyle?.headingFont || palette.font,
               border: `2px solid ${palette.accent}`,
               borderRadius: '999px',
               padding: '0.35em 1.1em',
@@ -139,8 +143,8 @@ export default function IntroductionPageEditor({
           onChange={(e) => { setDraftTitle(e.target.value); setHasChanges(true); }}
           readOnly={!editable}
           aria-label="Introduction page heading"
-          className="w-full bg-transparent text-center text-2xl font-bold italic outline-none sm:text-3xl"
-          style={{ color: palette.accent, fontFamily: palette.font }}
+          className="ws-intro-heading w-full bg-transparent text-center text-2xl font-bold italic outline-none sm:text-3xl"
+          style={{ color: palette.accent, fontFamily: writtenStyle?.headingFont || palette.font }}
         />
         <div
           className="mx-auto mt-3"
@@ -183,6 +187,11 @@ export default function IntroductionPageEditor({
 
       {/* The full page — template-themed background, text colour, border and font */}
       <div
+        className={writtenStyle ? 'written-style-scope' : undefined}
+        data-written-style={writtenStyle?.id || undefined}
+        data-ws-drop-cap={writtenStyle ? String(Boolean(writtenStyle.dropCap)) : undefined}
+        data-ws-quote-style={writtenStyle?.quoteStyle || undefined}
+        data-ws-heading-rule={writtenStyle?.headingRule || undefined}
         style={{
           background: palette.pageBg,
           color: palette.pageText,
@@ -191,6 +200,7 @@ export default function IntroductionPageEditor({
           padding: 'clamp(1.5rem, 4vw, 3.5rem)',
           minHeight: '60vh',
           fontFamily: palette.font,
+          ...writtenStyleVars,
           boxShadow: '0 10px 30px rgba(0,0,0,0.12)'
         }}
       >
@@ -207,6 +217,9 @@ export default function IntroductionPageEditor({
           onOpenAiSettings={onOpenAiSettings}
           aiContext={{
             categoryId: project?.publicationType || project?.bookType || 'photobook',
+            templateName: tpl.name || '',
+            templateDesc: tpl.desc || '',
+            visualTemplate: tpl,
             fieldKey: 'introduction',
             fieldLabel: 'Introduction page (words of expression)',
             maxWords: 500,

@@ -14,6 +14,7 @@ import {
   blockCapabilityNotice,
   getCategoryBlockDescriptors
 } from '../../shared/blockRegistry.mjs';
+import { getWrittenStylePreset, writtenStyleToCssVars } from '../data/writtenStyleCatalog';
 
 /**
  * Card headings are editing labels that name each designed section while
@@ -180,13 +181,15 @@ export default function TemplateStructurePageRenderer({
   const flushDraftRef = useRef(null);
   const previewPatchRef = useRef(null);
   const sd = draftData;
+  const writtenStyle = getWrittenStylePreset(categoryId, project?.coverConfig?.writtenStyleId);
   const palette = {
     pageBg: visualTemplate.pageBg || '#FCF8F1',
     pageText: visualTemplate.pageText || '#263142',
     border: visualTemplate.borderColor || '#B68745',
     accent: visualTemplate.accentColor || visualTemplate.borderColor || '#8F6534',
-    font: fontFamily || visualTemplate.fontFamily || 'Georgia, serif'
+    font: writtenStyle?.bodyFont || fontFamily || visualTemplate.fontFamily || 'Georgia, serif'
   };
+  const writtenStyleVars = writtenStyleToCssVars(writtenStyle, palette);
   const detailSlotCount = Math.max(structure.photoSlots || 1, 1);
   const copy = DEFAULT_COPY[categoryId] || DEFAULT_COPY.photobook;
   const blockDescriptors = getCategoryBlockDescriptors(categoryId);
@@ -466,6 +469,8 @@ export default function TemplateStructurePageRenderer({
     chapterSummaries,
     categoryId,
     templateName: visualTemplate.name,
+    templateDesc: visualTemplate.desc || '',
+    visualTemplate,
     fieldKey,
     fieldLabel: options.fieldLabel,
     format: options.format,
@@ -511,7 +516,7 @@ export default function TemplateStructurePageRenderer({
           className={`focus:outline-none break-words ${options.className || ''}`}
           style={{
             ...fieldStyle,
-            lineHeight: options.lineHeight || '1.55',
+            lineHeight: options.lineHeight || (writtenStyle ? writtenStyle.lineHeight : '1.55'),
             ...options.style
           }}
           ariaLabel={options.ariaLabel || fieldLabel}
@@ -620,9 +625,10 @@ export default function TemplateStructurePageRenderer({
         onChange={updateTitle}
         onBlur={handleDraftBlur}
         placeholder={pageIndex === 0 ? `Tap Edit to name Chapter ${chapterIndex + 1}…` : `Tap Edit to add a heading for page ${pageIndex + 1}…`}
-        className="w-full break-words font-bold"
+        className="ws-page-heading w-full break-words font-bold"
         style={{
           ...fieldStyle,
+          ...(writtenStyle ? { fontFamily: writtenStyle.headingFont, fontWeight: writtenStyle.headingWeight, letterSpacing: writtenStyle.headingTracking, textTransform: writtenStyle.headingTransform, fontStyle: writtenStyle.headingStyle } : {}),
           color: currentStructureIndex === 1 ? '#FFFFFF' : palette.accent
         }}
         aiConfigured={aiConfigured}
@@ -938,7 +944,7 @@ export default function TemplateStructurePageRenderer({
     >
       {visibleHeading && (
         <div
-          className="text-[10px] sm:text-xs font-extrabold uppercase tracking-widest mb-1.5"
+          className="ws-section-heading text-[10px] sm:text-xs font-extrabold uppercase tracking-widest mb-1.5"
           style={{ color: palette.accent }}
         >
           {currentStructureIndex === 2 || currentStructureIndex === 4 ? '✦ ' : currentStructureIndex === 3 ? '▰ ' : '❖ '}
@@ -1695,11 +1701,16 @@ export default function TemplateStructurePageRenderer({
 
   const pageArticle = (
       <article
-        className="relative min-h-[560px] p-5 sm:p-8 md:p-10 overflow-hidden"
+        className={`relative min-h-[560px] p-5 sm:p-8 md:p-10 overflow-hidden${writtenStyle ? ' written-style-scope' : ''}`}
+        data-written-style={writtenStyle?.id || undefined}
+        data-ws-drop-cap={writtenStyle ? String(Boolean(writtenStyle.dropCap)) : undefined}
+        data-ws-quote-style={writtenStyle?.quoteStyle || undefined}
+        data-ws-heading-rule={writtenStyle?.headingRule || undefined}
         style={{
           backgroundColor: palette.pageBg,
           color: palette.pageText,
           fontFamily: palette.font,
+          ...writtenStyleVars,
           ...structureFrame
         }}
       >

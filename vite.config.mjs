@@ -4,6 +4,10 @@ import { offlineWorkerPlugin } from './scripts/offline-worker-plugin.mjs';
 
 export default defineConfig({
   plugins: [react(), offlineWorkerPlugin()],
+  build: {
+    copyPublicDir: false,
+    sourcemap: false
+  },
   server: {
     host: '0.0.0.0',
     allowedHosts: true

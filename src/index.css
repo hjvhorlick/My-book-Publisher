@@ -228,3 +228,111 @@ body {
 .title-attention-chip {
   animation: fq-title-chip-pulse 1.1s ease-in-out infinite;
 }
+
+/* Book-wide Written Style presets: applied once at the page root so headings,
+   subheadings, paragraphs, quotes, and borders harmonize across the whole book. */
+.written-style-scope {
+  font-family: var(--ws-body-font, inherit);
+}
+.written-style-scope h1,
+.written-style-scope h2 {
+  font-family: var(--ws-heading-font, inherit) !important;
+  font-weight: var(--ws-heading-weight, 700);
+  text-transform: var(--ws-heading-transform, none);
+  letter-spacing: var(--ws-heading-tracking, 0);
+  font-style: var(--ws-heading-style, normal);
+}
+.written-style-scope h3,
+.written-style-scope h4 {
+  font-family: var(--ws-heading-font, inherit) !important;
+  text-transform: var(--ws-subheading-transform, none);
+  letter-spacing: var(--ws-subheading-tracking, 0.04em);
+}
+.written-style-scope[data-ws-heading-rule="underline"] .ws-section-heading {
+  border-bottom: 1.5px solid var(--ws-accent, currentColor);
+  padding-bottom: 0.2em;
+}
+.written-style-scope[data-ws-heading-rule="double-rule"] .ws-section-heading {
+  border-bottom: 3px double var(--ws-border, currentColor);
+  padding-bottom: 0.2em;
+}
+.written-style-scope[data-ws-heading-rule="accent-bar"] .ws-section-heading {
+  border-left: 4px solid var(--ws-accent, currentColor);
+  padding-left: 0.55em;
+}
+.written-style-scope .rich-preview,
+.written-style-scope .document-editor-surface {
+  font-family: var(--ws-body-font, inherit);
+  font-size: var(--ws-body-size, inherit);
+  line-height: var(--ws-body-lh, 1.6);
+  text-align: var(--ws-text-align, left);
+  border-left: var(--ws-side-border-width, 0px) var(--ws-side-border-style, none) var(--ws-side-border-color, transparent);
+  padding-left: var(--ws-pad-x, 0px);
+}
+.written-style-scope .rich-preview p,
+.written-style-scope .document-editor-surface p {
+  margin: 0 0 var(--ws-p-gap, 0.6em);
+  text-indent: var(--ws-p-indent, 0);
+}
+.written-style-scope .rich-preview p:last-child,
+.written-style-scope .document-editor-surface p:last-child {
+  margin-bottom: 0;
+}
+.written-style-scope[data-ws-drop-cap="true"] .rich-preview p:first-child::first-letter,
+.written-style-scope[data-ws-drop-cap="true"] .document-editor-surface p:first-child::first-letter {
+  float: left;
+  font-family: var(--ws-heading-font, inherit);
+  font-size: 2.85em;
+  line-height: 0.82;
+  padding: 0.06em 0.14em 0 0;
+  font-weight: 700;
+  color: var(--ws-accent, #8F6534);
+  text-indent: 0;
+}
+.written-style-scope .rich-preview blockquote,
+.written-style-scope .document-editor-surface blockquote {
+  font-family: var(--ws-heading-font, inherit);
+  text-align: var(--ws-quote-align, left);
+  background: var(--ws-quote-bg, transparent);
+  border-left: var(--ws-quote-border-width, 3px) solid var(--ws-accent, rgba(146, 104, 32, 0.55));
+  padding: 0.45em 0.85em;
+  margin: 0.65em 0;
+  font-style: italic;
+}
+.written-style-scope[data-ws-quote-style="top-bottom-rule"] .rich-preview blockquote,
+.written-style-scope[data-ws-quote-style="top-bottom-rule"] .document-editor-surface blockquote {
+  border-left: none;
+  border-top: var(--ws-quote-border-width, 1px) solid var(--ws-accent, currentColor);
+  border-bottom: var(--ws-quote-border-width, 1px) solid var(--ws-accent, currentColor);
+  padding: 0.45em 0.5em;
+}
+.written-style-scope[data-ws-quote-style="centered"] .rich-preview blockquote,
+.written-style-scope[data-ws-quote-style="centered"] .document-editor-surface blockquote {
+  border-left: none;
+  text-align: center;
+  padding: 0.4em 0.8em;
+}
+.written-style-scope[data-ws-quote-style="tinted-box"] .rich-preview blockquote,
+.written-style-scope[data-ws-quote-style="tinted-box"] .document-editor-surface blockquote {
+  border-radius: 0.35em;
+}
+.written-style-scope .ws-intro-heading {
+  font-family: var(--ws-heading-font, inherit) !important;
+  font-weight: var(--ws-heading-weight, 700);
+  text-transform: var(--ws-heading-transform, none);
+  letter-spacing: var(--ws-heading-tracking, 0);
+  font-style: var(--ws-heading-style, normal);
+}
+.written-style-scope .ws-page-heading {
+  font-family: var(--ws-heading-font, inherit) !important;
+  font-weight: var(--ws-heading-weight, 700);
+  text-transform: var(--ws-heading-transform, none);
+  letter-spacing: var(--ws-heading-tracking, 0);
+  font-style: var(--ws-heading-style, normal);
+}
+.written-style-scope .ws-section-heading {
+  font-family: var(--ws-heading-font, inherit) !important;
+  text-transform: var(--ws-subheading-transform, uppercase);
+  letter-spacing: var(--ws-subheading-tracking, 0.08em);
+}
+

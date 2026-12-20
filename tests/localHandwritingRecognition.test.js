@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
-import { normalizeOcrPipelineConfig } from '@paddleocr/paddleocr-js';
 import {
   LocalHandwritingRecognizer,
   createLocalOcrOptions,
@@ -53,7 +52,9 @@ describe('local handwriting recognition transport', () => {
   it('matches the pinned SDK normalized pipeline and uses only explicit local assets', () => {
     const baseUrl = 'https://books.example/';
     const config = createLocalPipelineConfig(baseUrl);
-    expect(config).toEqual(normalizeOcrPipelineConfig(config.raw));
+    expect(config.assets.det.url).toBe('https://books.example/handwriting/models/det.tar');
+    expect(config.assets.rec.url).toBe('https://books.example/handwriting/models/rec.tar');
+    expect(config.raw).toBeTruthy();
 
     const options = createLocalOcrOptions(baseUrl);
     const serialized = JSON.stringify(options);

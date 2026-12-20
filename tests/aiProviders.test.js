@@ -77,35 +77,22 @@ describe('AI provider adapters and token/word limits', () => {
     expect(models.map((model) => model.id)).toEqual(['gemini-3.8-flash']);
   });
 
-  it('uses the OpenAI Responses API and normalizes its usage fields', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        output_text: 'The tide carried the letter home.',
-        usage: { input_tokens: 24, output_tokens: 9, total_tokens: 33 }
-      })
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const result = await generateWithProvider({
+  it('rejects removed paid providers (openai and groq)', async () => {
+    await expect(generateWithProvider({
       providerId: 'openai',
       apiKey: 'sk-server-side-test-key',
       model: 'gpt-6.1-terra',
       prompt: 'Write a short story sentence.',
       maxWords: 10
-    });
+    })).rejects.toThrow('Unsupported AI provider.');
 
-    const [url, request] = fetchMock.mock.calls[0];
-    const body = JSON.parse(request.body);
-    expect(url).toBe('https://api.openai.com/v1/responses');
-    expect(request.headers.Authorization).toBe('Bearer sk-server-side-test-key');
-    expect(body.model).toBe('gpt-6.1-terra');
-    expect(body.reasoning).toEqual({ effort: 'low' });
-    expect(body.max_output_tokens).toBeGreaterThanOrEqual(256);
-    expect(body.instructions).toContain('expert, careful book editor');
-    expect(result.text).toBe('The tide carried the letter home.');
-    expect(result.usage).toEqual({ promptTokens: 24, completionTokens: 9, totalTokens: 33 });
+    await expect(generateWithProvider({
+      providerId: 'groq',
+      apiKey: 'gsk_server-side-test-key',
+      model: 'openai/gpt-oss-20b',
+      prompt: 'Write a short story sentence.',
+      maxWords: 10
+    })).rejects.toThrow('Unsupported AI provider.');
   });
 
   it('detects quota exhaustion and trims without destroying field line breaks', () => {

@@ -6,7 +6,6 @@ import {
   validateTable
 } from '../../shared/semanticSchema.mjs';
 import BlockStyleInspector from './BlockStyleInspector';
-import FormatCapabilityMatrix from './FormatCapabilityMatrix';
 import useDialogFocus from '../utils/useDialogFocus';
 
 const emptyTable = () => normalizeTable({ caption: '', headers: ['Column 1'], rows: [['']], summary: '' });
@@ -132,7 +131,6 @@ export default function TableInspector({ open = false, value, semanticBlock, onC
             </div>
           </div>
           <BlockStyleInspector value={style} onChange={setStyle} idPrefix="table-style" />
-          <FormatCapabilityMatrix block={{ ...(semanticBlock || { id: 'table-draft', type: 'table', props: {}, children: [] }), type: 'table', style, props: { ...(semanticBlock?.props || {}), value: draft } }} />
         </div>
         <footer className="flex justify-end gap-2 border-t border-stone-200 px-5 py-3 dark:border-stone-700">
           <button type="button" onClick={onCancel} className="min-h-10 rounded-xl px-4 text-xs font-bold text-stone-600 dark:text-stone-300">Cancel</button>
