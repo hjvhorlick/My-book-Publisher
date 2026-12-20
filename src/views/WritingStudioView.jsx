@@ -539,6 +539,7 @@ export default function WritingStudioView({
           visualTemplate={visualTpl}
           fontFamily={coverCfg.fontFamily || visualTpl.fontFamily || ''}
           aiConfigured={aiConfigured}
+          onOpenAiSettings={onOpenAiSettings}
           introduction={project?.introduction}
           onUpdateProject={onUpdateProject}
           onRegisterFlush={(fn) => { introFlushRef.current = fn; }}

@@ -8,6 +8,7 @@ import WritingStudioView from './views/WritingStudioView';
 import ExportPublishView from './views/ExportPublishView';
 import IndexStepView from './views/IndexStepView';
 import { apiRequest, setStoredToken } from './api/client';
+import { AiProvidersContext } from './context/AiProvidersContext';
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -32,6 +33,7 @@ export default function App() {
   const [formatting, setFormatting] = useState(null);
   const [assets, setAssets] = useState([]);
   const [aiConfigured, setAiConfigured] = useState(false);
+  const [aiProviders, setAiProviders] = useState(null);
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
   const [toast, setToast] = useState(null);
   const writingPageFlushRef = useRef(null);
@@ -135,18 +137,24 @@ export default function App() {
   useEffect(() => {
     if (!user?.id) {
       setAiConfigured(false);
+      setAiProviders(null);
       return undefined;
     }
     let active = true;
     apiRequest('/api/ai/providers')
       .then((result) => {
-        if (active) setAiConfigured((result.providers || []).some((provider) => provider.configured));
+        if (!active) return;
+        const list = Array.isArray(result?.providers) ? result.providers : [];
+        setAiProviders(list);
+        setAiConfigured(list.some((provider) => provider.configured));
       })
       .catch(() => {
-        if (active) setAiConfigured(false);
+        if (!active) return;
+        setAiProviders(null);
+        setAiConfigured(false);
       });
     return () => { active = false; };
-  }, [user?.id]);
+  }, [user?.id, aiSettingsOpen]);
 
   useEffect(() => {
     if (!user?.id) return undefined;
@@ -389,6 +397,7 @@ export default function App() {
     chapters.find((c) => c.id === activeChapterId) || chapters[0] || null;
 
   return (
+    <AiProvidersContext.Provider value={aiProviders}>
     <div
       className="min-h-screen flex flex-col transition-colors"
       style={{
@@ -410,6 +419,7 @@ export default function App() {
           setStoredToken('');
           setUser(null);
           setAiConfigured(false);
+          setAiProviders(null);
           setAiSettingsOpen(false);
           setActiveProject(null);
           setChapters([]);
@@ -510,5 +520,6 @@ export default function App() {
         </div>
       )}
     </div>
+    </AiProvidersContext.Provider>
   );
 }

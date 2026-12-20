@@ -14,6 +14,7 @@ export default function IntroductionPageEditor({
   visualTemplate,
   fontFamily = '',
   aiConfigured = false,
+  onOpenAiSettings,
   introduction = { title: '', contentHtml: '' },
   onUpdateProject,
   onRegisterFlush,
@@ -203,6 +204,7 @@ export default function IntroductionPageEditor({
           rows={16}
           ariaLabel="Introduction page text editor"
           aiConfigured={aiConfigured}
+          onOpenAiSettings={onOpenAiSettings}
           aiContext={{
             categoryId: project?.publicationType || project?.bookType || 'photobook',
             fieldKey: 'introduction',

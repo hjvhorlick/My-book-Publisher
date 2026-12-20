@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlignCenter, AlignLeft, AlignRight, Bold, Eraser, Highlighter, Italic, Lightbulb, Link, List, ListOrdered,
@@ -21,6 +21,7 @@ import FormatCapabilityMatrix from './FormatCapabilityMatrix';
 import StylusHandwritingPad from './StylusHandwritingPad';
 import TextLookPicker from './TextLookPicker';
 import useDialogFocus from '../utils/useDialogFocus';
+import { AiProvidersContext } from '../context/AiProvidersContext';
 
 const TEXT_COLORS = ['#1E293B', '#7C2D12', '#B45309', '#14532D', '#1D4ED8', '#6D28D9', '#9D174D', '#57534E'];
 
@@ -118,9 +119,15 @@ export default function BlockTextEditor({
   const [customInstructions, setCustomInstructions] = useState('');
   const [stylusOpen, setStylusOpen] = useState(false);
   const [lastStylusUndo, setLastStylusUndo] = useState(null);
-  const [providerList, setProviderList] = useState(() => Array.isArray(aiProviders) ? aiProviders : []);
+  const contextProviders = useContext(AiProvidersContext);
+  const effectiveInitialProviders = Array.isArray(aiProviders)
+    ? aiProviders
+    : Array.isArray(contextProviders)
+      ? contextProviders
+      : [];
+  const [providerList, setProviderList] = useState(effectiveInitialProviders);
   const [selectedProvider, setSelectedProvider] = useState(() => {
-    if (Array.isArray(aiProviders) && aiProviders.some((p) => p.id === 'openai' && p.configured)) {
+    if (effectiveInitialProviders.some((p) => p.id === 'openai' && p.configured)) {
       return 'openai';
     }
     return 'auto';
@@ -134,6 +141,7 @@ export default function BlockTextEditor({
   const [propsTouched, setPropsTouched] = useState(false);
   const editorRef = useRef(null);
   const selectionRef = useRef(null);
+  const pendingResultRef = useRef(null);
   const initialHtmlRef = useRef(isPlain ? '' : normalizeRichHtml(value || ''));
   const dialogRef = useDialogFocus(open, () => { if (!aiBusy) onCancel?.(); });
 
@@ -165,7 +173,21 @@ export default function BlockTextEditor({
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const providersLoadedRef = useRef(Array.isArray(aiProviders));
+  useEffect(() => {
+    if (!aiResult) return;
+    pendingResultRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  }, [aiResult]);
+
+  const providersLoadedRef = useRef(Array.isArray(aiProviders) || Array.isArray(contextProviders));
+  useEffect(() => {
+    if (Array.isArray(aiProviders)) return;
+    if (!Array.isArray(contextProviders)) return;
+    providersLoadedRef.current = true;
+    setProviderList(contextProviders);
+    if (contextProviders.some((p) => p.id === 'openai' && p.configured)) {
+      setSelectedProvider((curr) => (curr === 'auto' ? 'openai' : curr));
+    }
+  }, [aiProviders, contextProviders]);
   const loadProvidersIfNeeded = () => {
     if (!aiConfigured || providersLoadedRef.current) return;
     providersLoadedRef.current = true;
@@ -375,12 +397,17 @@ export default function BlockTextEditor({
       }[action] || '';
       let prompt;
       if (action === 'write') {
+        const guidanceNote = extraText
+          ? (draftText.trim()
+            ? `${draftText}\n\nAuthor’s instructions / selected idea to draft: ${extraText}`
+            : `Author’s prompt / instructions: ${extraText}`)
+          : draftText;
         prompt = buildAiFieldPrompt({
           ...aiContext,
           fieldLabel,
           maxWords: textWordLimit,
           idealMinWords: Math.min(safeRule.idealMinWords, textWordLimit),
-          currentText: extraText ? `${draftText}\n\nSelected idea to draft: ${extraText}`.trim() : draftText
+          currentText: guidanceNote
         });
       } else if (action === 'ideas') {
         textWordLimit = Math.min(200, Math.max(80, textWordBudget));
@@ -811,6 +838,40 @@ export default function BlockTextEditor({
                 <span className="text-[10px] text-stone-500 dark:text-stone-400">Always written to fit: {safeRule.idealMinWords}–{safeRule.maxWords} words</span>
               </div>
             </div>
+            {aiConfigured && (() => {
+              const selectedMeta = selectedProvider !== 'auto' ? providerList.find((p) => p.id === selectedProvider) : null;
+              const openaiMeta = providerList.find((p) => p.id === 'openai');
+              const connectedFallback = providerList.find((p) => p.configured);
+              const showMissingNotice = (selectedMeta && !selectedMeta.configured)
+                || (selectedProvider === 'auto' && openaiMeta && !openaiMeta.configured && connectedFallback);
+              if (!showMissingNotice) return null;
+              const missingName = selectedMeta && !selectedMeta.configured ? selectedMeta.name : 'OpenAI (ChatGPT)';
+              const fallbackLabel = connectedFallback ? connectedFallback.name : 'your connected provider';
+              return (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/80 bg-amber-50/90 px-2.5 py-1.5 text-[11px] text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+                  <span>
+                    {selectedMeta && !selectedMeta.configured ? (
+                      <>
+                        <strong>{missingName}</strong> key isn’t added yet — add your key or switch the dropdown to <strong>Auto</strong>.
+                      </>
+                    ) : (
+                      <>
+                        <strong>{missingName}</strong> key isn’t added yet — <strong>Auto</strong> currently uses <strong>{fallbackLabel}</strong>.
+                      </>
+                    )}
+                  </span>
+                  {onOpenAiSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenAiSettings}
+                      className="shrink-0 font-bold text-amber-900 underline underline-offset-2 hover:text-amber-700 dark:text-amber-200"
+                    >
+                      Add API key
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
             {aiConfigured ? (
               <div className="mt-2.5 space-y-3">
                 <div className="flex flex-wrap gap-2">
@@ -841,9 +902,56 @@ export default function BlockTextEditor({
                     </button>
                   )}
                 </div>
+                {aiBusy && (() => {
+                  const providerLabel = selectedProvider === 'openai'
+                    ? 'OpenAI (ChatGPT)'
+                    : selectedProvider === 'gemini'
+                      ? 'Google Gemini'
+                      : selectedProvider === 'groq'
+                        ? 'Groq'
+                        : 'your connected AI provider';
+                  const busyLabel = {
+                    write: `Drafting text with ${providerLabel}…`,
+                    ideas: `Generating writing ideas with ${providerLabel}…`,
+                    improve: `Polishing your wording with ${providerLabel}…`,
+                    shorten: `Trimming to fit with ${providerLabel}…`,
+                    grammar: `Checking spelling and grammar with ${providerLabel}…`,
+                    format: `Formatting your layout with ${providerLabel}…`,
+                    refine: `Applying your custom instructions with ${providerLabel}…`
+                  }[aiBusy] || `Working with ${providerLabel}…`;
+                  return (
+                    <div role="status" aria-live="polite" className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100">
+                      <LoaderCircle className="h-4 w-4 shrink-0 animate-spin text-amber-700 dark:text-amber-300" />
+                      <span>{busyLabel}</span>
+                    </div>
+                  );
+                })()}
+                {aiResult && !aiBusy && (
+                  <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-100">
+                    <span>
+                      {aiResult.action === 'ideas'
+                        ? 'Writing ideas are ready below — choose “Draft this” on any idea.'
+                        : 'Your suggestion is ready below — review it and click Accept replacement to place it in the box.'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => pendingResultRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })}
+                      className="shrink-0 rounded-lg bg-emerald-800 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                    >
+                      Jump to suggestion
+                    </button>
+                  </div>
+                )}
                 <form
                   className="rounded-xl border border-stone-300 bg-white/70 p-2.5 dark:border-stone-600 dark:bg-stone-800/60"
-                  onSubmit={(event) => { event.preventDefault(); runAi('refine'); }}
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (wordCount === 0 && customInstructions.trim()) {
+                      runAi('write', customInstructions.trim());
+                      return;
+                    }
+                    runAi('refine');
+                  }}
                 >
                   <label htmlFor="custom-refinement-instructions" className="text-[11px] font-extrabold text-stone-700 dark:text-stone-200">
                     Custom refinement instructions
@@ -859,15 +967,32 @@ export default function BlockTextEditor({
                     className="mt-1 min-h-16 w-full resize-y rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs leading-relaxed text-stone-800 outline-none focus:border-amber-700 disabled:opacity-60 dark:border-stone-600 dark:bg-stone-900 dark:text-stone-100"
                   />
                   <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[10px] text-stone-500 dark:text-stone-400">Applied to the current draft; review each result before the next request.</span>
-                    <button
-                      type="submit"
-                      disabled={Boolean(aiBusy) || Boolean(aiResult) || wordCount === 0 || !customInstructions.trim()}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-stone-900 px-3 text-xs font-bold text-white disabled:opacity-40 dark:bg-amber-800"
-                    >
-                      {aiBusy === 'refine' ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                      Review custom refinement
-                    </button>
+                    <span className="text-[10px] text-stone-500 dark:text-stone-400">
+                      {wordCount === 0
+                        ? 'This block is empty — click Draft from prompt (or Write with AI above) to write the first draft.'
+                        : 'Applied to the current draft; review each result before the next request.'}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {wordCount === 0 && (
+                        <button
+                          type="button"
+                          disabled={Boolean(aiBusy) || Boolean(aiResult) || !customInstructions.trim()}
+                          onClick={() => runAi('write', customInstructions.trim())}
+                          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-amber-800 px-3 text-xs font-bold text-white transition hover:bg-amber-700 disabled:opacity-40"
+                        >
+                          {aiBusy === 'write' ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <WandSparkles className="h-3.5 w-3.5" />}
+                          Draft from prompt
+                        </button>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={Boolean(aiBusy) || Boolean(aiResult) || wordCount === 0 || !customInstructions.trim()}
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-stone-900 px-3 text-xs font-bold text-white disabled:opacity-40 dark:bg-amber-800"
+                      >
+                        {aiBusy === 'refine' ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                        Review custom refinement
+                      </button>
+                    </div>
                   </div>
                 </form>
               </div>
@@ -885,7 +1010,7 @@ export default function BlockTextEditor({
             )}
             {aiError && <p role="alert" className="mt-2 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-[11px] font-semibold text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-200">{aiError}</p>}
             {aiResult && aiResult.action === 'ideas' && (
-              <div className="mt-3 space-y-2 rounded-xl border border-amber-300 bg-white p-3 dark:border-amber-800 dark:bg-[#211D17]" aria-label="Pending AI suggestion">
+              <div ref={pendingResultRef} className="mt-3 space-y-2 rounded-xl border border-amber-300 bg-white p-3 dark:border-amber-800 dark:bg-[#211D17]" aria-label="Pending AI suggestion">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold text-stone-500 dark:text-stone-400">
                   <span>Writing ideas · {aiResult.providerName} · {aiResult.model}</span>
                   <button type="button" onClick={rejectAiResult} className="font-bold text-stone-500 hover:underline">Dismiss</button>
@@ -908,11 +1033,16 @@ export default function BlockTextEditor({
               </div>
             )}
             {aiResult && aiResult.action !== 'ideas' && (
-              <div className="mt-3 space-y-2 rounded-xl border border-amber-300 bg-white p-3 dark:border-amber-800 dark:bg-[#211D17]" aria-label="Pending AI suggestion">
+              <div ref={pendingResultRef} className="mt-3 space-y-2 rounded-xl border border-amber-300 bg-white p-3 dark:border-amber-800 dark:bg-[#211D17]" aria-label="Pending AI suggestion">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-bold text-stone-500 dark:text-stone-400">
                   <span>Pending review · {aiResult.actionLabel} · {aiResult.providerName} · {aiResult.model}</span>
                   <span>{aiResult.wordCount} / {textWordBudget} text words · properties use {propertyWords}</span>
                 </div>
+                {aiResult.fallbackProviders?.length > 0 && (
+                  <p className="rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+                    {aiResult.fallbackProviders.join(', ')} couldn’t complete this request, so this draft came from {aiResult.providerName}.
+                  </p>
+                )}
                 {aiResult.instruction && <p className="text-[11px] italic text-stone-600 dark:text-stone-300">Instructions: {aiResult.instruction}</p>}
                 <div className="grid gap-2 sm:grid-cols-2">
                   <details className="rounded-lg bg-stone-100 p-2 dark:bg-stone-800">
