@@ -600,12 +600,7 @@ export default function BlockTextEditor({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => {
-                setStylusOpen((v) => {
-                  if (!v) loadProvidersIfNeeded();
-                  return !v;
-                });
-              }}
+              onClick={() => setStylusOpen((visible) => !visible)}
               aria-pressed={stylusOpen}
               className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${
                 stylusOpen
@@ -618,7 +613,7 @@ export default function BlockTextEditor({
             </button>
             {stylusOpen && (
               <span className="text-[10px] text-stone-500 dark:text-stone-400">
-                Handwritten words type straight into the box below.
+                Handwritten words are transcribed locally for review.
               </span>
             )}
           </div>
@@ -628,10 +623,6 @@ export default function BlockTextEditor({
             onInsertText={handleStylusInsert}
             onUndoLast={lastStylusUndo ? handleStylusUndo : null}
             lastInsertedText={lastStylusUndo?.text || ''}
-            existingContext={currentDraftText()}
-            provider={selectedProvider}
-            aiConfigured={aiConfigured}
-            onOpenAiSettings={onOpenAiSettings}
             onClose={() => setStylusOpen(false)}
           />
 
@@ -882,12 +873,12 @@ export default function BlockTextEditor({
               </div>
             ) : (
               <p className="mt-2 text-[11px] leading-relaxed text-stone-500 dark:text-stone-400">
-                AI is not connected yet. You can write and format everything yourself here
+                AI is not connected yet. Stylus handwriting still works locally. You can write and format everything yourself here
                 {onOpenAiSettings ? (
                   <>
                     {' '}— or{' '}
                     <button type="button" onClick={onOpenAiSettings} className="font-bold text-amber-800 underline underline-offset-2 dark:text-amber-300">connect an AI provider</button>
-                    {' '}to convert stylus handwriting and have drafts written to fit this space.
+                    {' '}to have drafts written to fit this space.
                   </>
                 ) : '.'}
               </p>

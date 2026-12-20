@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check, Eraser, LoaderCircle, PenTool, RotateCcw, Sparkles, Undo2, X
 } from 'lucide-react';
-import { apiRequest } from '../api/client';
+import { LocalHandwritingRecognizer } from '../services/localHandwritingRecognition';
 
 const SPEED_OPTIONS = [
   { id: 'fast', label: 'Fast (0.7s)', ms: 700 },
@@ -88,7 +88,7 @@ function renderStrokes(ctx, strokes, activeStroke = null) {
   ctx.restore();
 }
 
-function exportCroppedPngDataUrl(strokes) {
+function renderCroppedHandwritingCanvas(strokes) {
   if (!strokes.length || typeof document === 'undefined') return null;
   let minX = Infinity;
   let minY = Infinity;
@@ -122,7 +122,7 @@ function exportCroppedPngDataUrl(strokes) {
   ctx.translate(-minX + EXPORT_PADDING, -minY + EXPORT_PADDING);
   renderStrokes(ctx, strokes, null);
 
-  return offscreen.toDataURL('image/png');
+  return offscreen;
 }
 
 export default function StylusHandwritingPad({
@@ -130,10 +130,6 @@ export default function StylusHandwritingPad({
   onInsertText,
   onUndoLast,
   lastInsertedText = '',
-  existingContext = '',
-  provider = 'auto',
-  aiConfigured = false,
-  onOpenAiSettings,
   onClose
 }) {
   const containerRef = useRef(null);
@@ -144,19 +140,25 @@ export default function StylusHandwritingPad({
   const countdownRafRef = useRef(null);
   const requestSeqRef = useRef(0);
   const canvasSizeRef = useRef({ width: 640, height: CANVAS_HEIGHT });
+  const recognizerRef = useRef(null);
 
   const [hasInk, setHasInk] = useState(false);
   const [penOnly, setPenOnly] = useState(false);
-  const [autoInsert, setAutoInsert] = useState(true);
+  // Local OCR can be wrong; review is the safe default. Auto-type is opt-in.
+  const [autoInsert, setAutoInsert] = useState(false);
   const [speedId, setSpeedId] = useState('normal');
   const [recognizing, setRecognizing] = useState(false);
   const [countdownPct, setCountdownPct] = useState(0);
   const [previewText, setPreviewText] = useState('');
   const [statusNote, setStatusNote] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
-  const [lastRecognizedBy, setLastRecognizedBy] = useState('');
 
   const currentSpeedMs = SPEED_OPTIONS.find((s) => s.id === speedId)?.ms || 1100;
+
+  useEffect(() => () => {
+    recognizerRef.current?.dispose();
+    recognizerRef.current = null;
+  }, []);
 
   const cancelPendingRecognition = useCallback(() => {
     if (pauseTimerRef.current) {
@@ -201,6 +203,7 @@ export default function StylusHandwritingPad({
 
   useEffect(() => {
     if (!open) return undefined;
+    setRecognizing(false);
     syncCanvasSize();
     const observer = typeof ResizeObserver !== 'undefined' && containerRef.current
       ? new ResizeObserver(() => syncCanvasSize())
@@ -209,6 +212,7 @@ export default function StylusHandwritingPad({
     return () => {
       observer?.disconnect();
       cancelPendingRecognition();
+      requestSeqRef.current += 1;
     };
   }, [open, syncCanvasSize, cancelPendingRecognition]);
 
@@ -218,6 +222,7 @@ export default function StylusHandwritingPad({
     strokesRef.current = [];
     activeStrokeRef.current = null;
     setHasInk(false);
+    setRecognizing(false);
     setErrorMsg('');
     if (!preserveStatus) setStatusNote('');
     redrawCanvas();
@@ -225,14 +230,10 @@ export default function StylusHandwritingPad({
 
   const recognizeNow = useCallback(async () => {
     cancelPendingRecognition();
-    if (!aiConfigured) {
-      setErrorMsg('Connect OpenAI (ChatGPT) or Google Gemini in API settings to convert handwriting into text.');
-      return;
-    }
     if (!strokesRef.current.length) return;
 
-    const dataUrl = exportCroppedPngDataUrl(strokesRef.current);
-    if (!dataUrl) return;
+    const canvas = renderCroppedHandwritingCanvas(strokesRef.current);
+    if (!canvas) return;
 
     const reqId = requestSeqRef.current + 1;
     requestSeqRef.current = reqId;
@@ -240,31 +241,23 @@ export default function StylusHandwritingPad({
 
     setRecognizing(true);
     setErrorMsg('');
-    setStatusNote('Reading handwriting…');
+    setStatusNote('Reading on this device… the first use may take a moment to load the local engine.');
 
     try {
-      const response = await apiRequest('/api/ai/recognize-handwriting', {
-        method: 'POST',
-        body: {
-          imageDataUrl: dataUrl,
-          existingContext: String(existingContext || '').slice(-200),
-          provider: provider === 'groq' ? 'auto' : provider
-        }
-      });
-
+      if (!recognizerRef.current) recognizerRef.current = new LocalHandwritingRecognizer();
+      const response = await recognizerRef.current.recognize(canvas);
       if (requestSeqRef.current !== reqId) return;
 
       const text = String(response?.text || '').trim();
-      setLastRecognizedBy(response?.providerName || '');
-
       if (!text) {
         setStatusNote('No clear letters detected — write a little larger and try again.');
         return;
       }
 
-      if (autoInsert) {
+      // Auto-type is opt-in and never bypasses review for an uncertain result.
+      if (autoInsert && !response.lowConfidence) {
         onInsertText?.(text);
-        // Only clear the pad if the user hasn't started writing more strokes during recognition
+        // Only clear the pad if the user hasn't started writing more strokes during recognition.
         if (strokesRef.current.length === snapshotStrokesCount) {
           strokesRef.current = [];
           activeStrokeRef.current = null;
@@ -272,23 +265,26 @@ export default function StylusHandwritingPad({
           redrawCanvas();
         }
         setPreviewText('');
-        setStatusNote(`Typed “${text.length > 36 ? `${text.slice(0, 36)}…` : text}”`);
+        setStatusNote(`Typed “${text.length > 36 ? `${text.slice(0, 36)}…` : text}” — please proofread it.`);
       } else {
         setPreviewText(text);
-        setStatusNote('Ready — review below and tap Insert.');
+        setStatusNote(response.lowConfidence
+          ? 'Review carefully — the local recognizer was uncertain. Edit below before inserting.'
+          : 'Ready — review and edit below, then tap Insert.');
       }
     } catch (err) {
       if (requestSeqRef.current !== reqId) return;
-      setErrorMsg(err?.message || 'Could not convert handwriting right now.');
+      const detail = String(err?.message || 'Could not convert handwriting right now.').slice(0, 240);
+      setErrorMsg(`On-device recognition failed. No handwriting or context was uploaded. ${detail}`);
       setStatusNote('');
     } finally {
       if (requestSeqRef.current === reqId) setRecognizing(false);
     }
-  }, [aiConfigured, autoInsert, cancelPendingRecognition, existingContext, onInsertText, provider, redrawCanvas]);
+  }, [autoInsert, cancelPendingRecognition, onInsertText, redrawCanvas]);
 
   const scheduleAutoRecognition = useCallback(() => {
     cancelPendingRecognition();
-    if (!aiConfigured || !strokesRef.current.length) return;
+    if (!strokesRef.current.length) return;
     const startedAt = performance.now();
     const duration = currentSpeedMs;
 
@@ -307,7 +303,7 @@ export default function StylusHandwritingPad({
       setCountdownPct(0);
       recognizeNow();
     }, duration);
-  }, [aiConfigured, cancelPendingRecognition, currentSpeedMs, recognizeNow]);
+  }, [cancelPendingRecognition, currentSpeedMs, recognizeNow]);
 
   const pointFromEvent = (event) => {
     const rect = canvasRef.current.getBoundingClientRect();
@@ -323,7 +319,10 @@ export default function StylusHandwritingPad({
     if (penOnly && event.pointerType === 'touch') return;
     event.preventDefault();
     cancelPendingRecognition();
+    requestSeqRef.current += 1;
+    setRecognizing(false);
     setErrorMsg('');
+    setStatusNote('');
 
     try {
       event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -365,16 +364,18 @@ export default function StylusHandwritingPad({
     strokesRef.current = [...strokesRef.current, stroke];
     activeStrokeRef.current = null;
     redrawCanvas();
-    if (aiConfigured) scheduleAutoRecognition();
+    scheduleAutoRecognition();
   };
 
   const handleUndoStroke = () => {
     cancelPendingRecognition();
+    requestSeqRef.current += 1;
+    setRecognizing(false);
     if (!strokesRef.current.length) return;
     strokesRef.current = strokesRef.current.slice(0, -1);
     setHasInk(strokesRef.current.length > 0);
     redrawCanvas();
-    if (strokesRef.current.length > 0 && aiConfigured) scheduleAutoRecognition();
+    if (strokesRef.current.length > 0) scheduleAutoRecognition();
   };
 
   const handleInsertPreview = () => {
@@ -403,16 +404,14 @@ export default function StylusHandwritingPad({
               Stylus Live Write-to-Text
             </h3>
             <p className="text-[10px] text-stone-500 dark:text-stone-400">
-              Write naturally — pause briefly and your words type directly into this section.
+              Write naturally — pause to transcribe on this device, then review the text.
             </p>
           </div>
         </div>
         <div className="flex items-center gap-1.5">
-          {lastRecognizedBy && (
-            <span className="rounded-full border border-stone-300 bg-white px-2 py-0.5 text-[10px] font-bold text-stone-600 dark:border-stone-600 dark:bg-stone-800 dark:text-stone-300">
-              via {lastRecognizedBy}
-            </span>
-          )}
+          <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200">
+            On-device · no upload
+          </span>
           {onClose && (
             <button
               type="button"
@@ -435,7 +434,7 @@ export default function StylusHandwritingPad({
             onChange={(e) => setAutoInsert(e.target.checked)}
             className="accent-amber-800"
           />
-          Auto-type into section
+          Auto-type into section (confident results)
         </label>
         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-2 py-1 font-semibold text-stone-700 dark:border-stone-600 dark:bg-stone-800 dark:text-stone-200">
           <input
@@ -544,7 +543,7 @@ export default function StylusHandwritingPad({
       </div>
 
       {/* Preview mode box */}
-      {!autoInsert && previewText && (
+      {previewText && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-white p-2.5 dark:border-amber-700 dark:bg-stone-900">
           <input
             type="text"
@@ -571,25 +570,7 @@ export default function StylusHandwritingPad({
         </div>
       )}
 
-      {/* Status / error / tip */}
-      {!aiConfigured && (
-        <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
-          Live handwriting conversion needs OpenAI (ChatGPT) or Google Gemini connected
-          {onOpenAiSettings ? (
-            <>
-              {' '}—{' '}
-              <button
-                type="button"
-                onClick={onOpenAiSettings}
-                className="font-extrabold underline underline-offset-2"
-              >
-                open API settings
-              </button>
-              .
-            </>
-          ) : '.'}
-        </p>
-      )}
+      {/* Status / error / local-processing note */}
       {errorMsg && (
         <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-[11px] font-semibold text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-200">
           {errorMsg}
@@ -600,8 +581,9 @@ export default function StylusHandwritingPad({
           {statusNote}
         </p>
       )}
-      <p className="text-[10px] text-stone-500 dark:text-stone-400">
-        Tip: On iPad (Scribble), Windows Ink, or Android S-Pen, you can also write straight inside the text box below.
+      <p className="text-[10px] leading-relaxed text-stone-500 dark:text-stone-400">
+        Local English OCR · review is the default · no API key, cloud fallback, native handwriting service, or full-screen keyboard is used.
+        The first online visit caches the engine for offline reuse; handwriting accuracy varies, so proofread before publishing.
       </p>
     </section>
   );

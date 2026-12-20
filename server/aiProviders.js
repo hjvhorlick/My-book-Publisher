@@ -56,9 +56,8 @@ const PROVIDERS = Object.freeze({
     endpoint: 'https://api.openai.com/v1/responses',
     modelsEndpoint: 'https://api.openai.com/v1/models',
     defaultModel: 'gpt-6.1-terra',
-    supportsVision: true,
     priceType: 'paid',
-    description: 'Powers real-time stylus handwriting recognition, writing ideas, text correction, and formatting polish via ChatGPT API.'
+    description: 'Powers writing ideas, text correction, and formatting polish via ChatGPT API. Stylus handwriting recognition is local and does not use this key.'
   }
 });
 
@@ -79,14 +78,6 @@ const HTML_SYSTEM_INSTRUCTIONS = [
   'Do not include <html>, <body>, <script>, <style>, inline styles, links, headings larger than <h3>, markdown code fences, or editorial commentary.',
   'Preserve the author’s meaning, facts, and voice while improving visual rhythm, structure, emphasis, and readability.',
   'Respect the maximum word count strictly.'
-].join(' ');
-
-const HANDWRITING_SYSTEM_INSTRUCTIONS = [
-  'You are a precise handwriting OCR transcriber for a book writing app.',
-  'Transcribe the handwritten characters in the image exactly as written.',
-  'Return ONLY the transcribed text — no quotation marks, no labels, no explanations, no markdown.',
-  'Preserve natural capitalization, apostrophes, hyphens, and punctuation. If a single word or short fragment is written, do not add extra punctuation or invent words.',
-  'If the image is blank, contains only stray marks, or has no legible handwriting, return an empty string.'
 ].join(' ');
 
 const PLACEHOLDER_KEY_RE = /^(MY_|YOUR_|PLACEHOLDER|REPLACE_ME|INSERT_|EXAMPLE|ENTER_|ADD_YOUR|SK-PLACEHOLDER)/i;
@@ -329,136 +320,6 @@ async function generateWithProvider({ providerId, apiKey, model, prompt, maxWord
   };
 }
 
-function parseImageDataUrl(imageDataUrl) {
-  const match = String(imageDataUrl || '').match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
-  if (!match) return null;
-  return { mimeType: match[1], base64: match[2] };
-}
-
-function cleanRecognizedText(raw) {
-  return String(raw || '')
-    .replace(/^```[\w]*\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .replace(/\s*\n\s*/g, ' ')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-}
-
-async function recognizeHandwritingWithProvider({ providerId, apiKey, model, imageDataUrl, existingContext = '', language = '' }) {
-  const provider = PROVIDERS[providerId];
-  if (!provider) throw new Error('Unsupported AI provider.');
-  if (providerId !== 'openai' && providerId !== 'gemini') {
-    throw new Error(`${provider.name} does not support vision handwriting recognition.`);
-  }
-  const parsed = parseImageDataUrl(imageDataUrl);
-  if (!parsed) throw new Error('Invalid handwriting image format.');
-
-  const contextLines = ['Transcribe the handwritten text in this image accurately.'];
-  if (language) contextLines.push(`Language hint: ${String(language).slice(0, 40)}.`);
-  if (existingContext) {
-    contextLines.push(`Surrounding text already typed (for punctuation/casing continuity only — do NOT repeat it): "${String(existingContext).slice(-200)}"`);
-  }
-  const userPrompt = contextLines.join('\n');
-
-  if (providerId === 'openai') {
-    const candidateModels = [model, PROVIDERS.openai.defaultModel]
-      .filter((m, idx, arr) => m && arr.indexOf(m) === idx);
-    let payload = null;
-    let successfulModel = model;
-    let lastError = null;
-
-    for (const currentModel of candidateModels) {
-      try {
-        payload = await postJson(provider.endpoint, {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`
-        }, {
-          model: currentModel,
-          instructions: HANDWRITING_SYSTEM_INSTRUCTIONS,
-          input: [{
-            role: 'user',
-            content: [
-              { type: 'input_text', text: userPrompt },
-              { type: 'input_image', image_url: imageDataUrl }
-            ]
-          }],
-          ...(currentModel === PROVIDERS.openai.defaultModel ? { reasoning: { effort: 'none' } } : {}),
-          max_output_tokens: 256
-        }, 25_000);
-        successfulModel = currentModel;
-        break;
-      } catch (err) {
-        lastError = err;
-        if (isQuotaOrRateError(err.status, err.message)) throw err;
-        if (err.status === 400 || err.status === 404) continue;
-        throw err;
-      }
-    }
-    if (!payload && lastError) throw lastError;
-    return {
-      text: cleanRecognizedText(responseText('openai', payload)),
-      usage: usageFromResponse('openai', payload),
-      model: successfulModel
-    };
-  }
-
-  // Gemini Vision handwriting OCR — prefer fast responsive Flash-Lite models
-  const candidateModels = orderedGeminiCandidates(model, [
-    'gemini-3.5-flash-lite',
-    'gemini-3.1-flash-lite'
-  ]);
-
-  let payload = null;
-  let successfulModel = model;
-  let lastError = null;
-
-  for (const currentModel of candidateModels) {
-    const usesGemini3 = /^gemini-3\./i.test(currentModel);
-    const isFlashLite = /flash-lite/i.test(currentModel);
-    const timeoutMs = isFlashLite ? 15_000 : 7_000;
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(currentModel)}:generateContent`;
-    try {
-      payload = await postJson(url, {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-        'User-Agent': 'aistudio-build'
-      }, {
-        systemInstruction: { parts: [{ text: HANDWRITING_SYSTEM_INSTRUCTIONS }] },
-        contents: [{
-          role: 'user',
-          parts: [
-            { text: userPrompt },
-            { inline_data: { mime_type: parsed.mimeType, data: parsed.base64 } }
-          ]
-        }],
-        generationConfig: {
-          maxOutputTokens: usesGemini3 ? 512 : 256,
-          responseMimeType: 'text/plain',
-          ...(usesGemini3 ? { thinkingConfig: { thinkingLevel: 'low' } } : {})
-        }
-      }, timeoutMs);
-      slowModelCooldownUntil.delete(currentModel);
-      successfulModel = currentModel;
-      break;
-    } catch (err) {
-      lastError = err;
-      if (isQuotaOrRateError(err.status, err.message)) throw err;
-      const isTimeout = Boolean(err.timedOut || /timed out/i.test(err.message) || err.cause?.name === 'TimeoutError' || err.cause?.name === 'AbortError');
-      if (isTimeout) markModelSlow(currentModel);
-      if (isTimeout || err.status === 503 || err.status === 404 || /high demand|temporarily unavailable/i.test(err.message)) {
-        continue;
-      }
-      throw err;
-    }
-  }
-  if (!payload && lastError) throw lastError;
-  return {
-    text: cleanRecognizedText(responseText('gemini', payload)),
-    usage: usageFromResponse('gemini', payload),
-    model: successfulModel
-  };
-}
-
 function trimToWordLimit(value, maxWords) {
   const text = String(value || '').trim();
   const wordMatches = [...text.matchAll(/\S+/g)];
@@ -475,11 +336,9 @@ module.exports = {
   PROVIDERS,
   SYSTEM_INSTRUCTIONS,
   HTML_SYSTEM_INSTRUCTIONS,
-  HANDWRITING_SYSTEM_INSTRUCTIONS,
   isPlaceholderKey,
   listModelsWithProvider,
   generateWithProvider,
-  recognizeHandwritingWithProvider,
   isQuotaOrRateError,
   trimToWordLimit,
   countWords
